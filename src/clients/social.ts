@@ -188,6 +188,8 @@ interface Page {
   next: string | null
   /** The answer looks cut short and asking again may give the whole page. */
   retry?: boolean
+  /** Full list size, when the network reports one. */
+  total?: number | null
 }
 
 type Link = {
@@ -243,7 +245,12 @@ function parseInstagram(body: unknown): Page {
       },
     ]
   })
-  return { accounts, next: text(data?.pagination_token) }
+  const total = Number(rec(data?.data)?.total)
+  return {
+    accounts,
+    next: text(data?.pagination_token),
+    total: Number.isFinite(total) ? total : null,
+  }
 }
 
 /** LinkedIn (HarvestAPI): body.elements, 10 per page, page number as the cursor. */
@@ -322,7 +329,16 @@ async function readList(
       if (!result.ok)
         return { accounts, error: result.error ?? "treg call failed" }
       page = source.parse(result.body)
-      if (!page.retry) break
+      // A full page with no next token, while the network still reports more people,
+      // is a cut-off answer. Asking again usually returns the token. A short last page
+      // is left alone.
+      const collected = accounts.length + page.accounts.length
+      const cutShort =
+        page.total != null &&
+        !page.next &&
+        collected < page.total &&
+        page.accounts.length >= 40
+      if (!page.retry && !cutShort) break
     }
     accounts.push(...page.accounts)
     if (!page.next || accounts.length >= run.maxPerList) break
