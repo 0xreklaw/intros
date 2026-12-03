@@ -104,6 +104,7 @@ test("tools/list exposes every product tool", async () => {
     "import_network",
     "import_network_status",
     "find_intros",
+    "delete_person",
     "get_person",
     "enrich_people",
     "get_settings",

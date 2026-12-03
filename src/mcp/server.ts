@@ -28,6 +28,8 @@ find_intros reads the current ranking: who would buy what this workspace sells. 
 
 enrich_people fills in a connection from find_intros: profile, email, phone and socials, and returns why they match plus how to reach them. It spends money. Set dryRun true only to preview the cost. get_person reads the same person, including that reason and those contacts.
 
+delete_person removes one person from a client. Pass the client id and the person id from get_client (an employee) or find_intros (a connection). An employee is deleted, including the network stored on them. A connection is removed from that client's introductions. A person who works at a different client is left there. Read the person first so you delete the right one when names match.
+
 get_settings and update_settings cover the offer, the signals to watch for, the profile budget, which countries to keep, and which networks to read. They apply to the whole workspace. search.query is what you sell. search.signals are events to notice in a profile, often with a priority. Changing either rates every client again. A signal is only seen when it is already written on the person. Read settings before you update them, and send the full value: an update replaces that section.`
 
 const id = z.uuid()
@@ -43,6 +45,13 @@ const writes = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
+  openWorldHint: false,
+}
+
+const destructive = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
   openWorldHint: false,
 }
 
@@ -347,6 +356,22 @@ export function createIntrosServer(): McpServer {
         watch: watching,
       })
     }
+  )
+
+  server.registerTool(
+    "delete_person",
+    {
+      title: "Delete person",
+      description:
+        "Remove one person from a client. Pass the client id and the person id from get_client or find_intros. An employee is deleted, including the network stored on them. A connection is removed from this client's introductions. A person who works at a different client is left there. Read the person first when two people share a name.",
+      inputSchema: z.object({
+        clientId: id,
+        personId: id.describe("Person id from get_client or find_intros."),
+      }),
+      annotations: destructive,
+    },
+    async ({ clientId, personId }) =>
+      run("DELETE", `/api/clients/${clientId}/people/${personId}`)
   )
 
   server.registerTool(

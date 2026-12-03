@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm"
+import { and, eq, inArray, or, sql } from "drizzle-orm"
 import { withTenant, type Database } from "../db/client"
 import { mergeJson } from "../db/json"
 import {
@@ -480,6 +480,93 @@ export async function createEmployee(
       name: input.name.trim(),
       companyId: clientId,
     })
+  })
+}
+
+/**
+ * Remove one person from a client. An employee of this client is deleted, and so is
+ * the network stored on them. A connection is dropped from this client's introductions.
+ * Someone who works at a different client stays there; only this client's link goes.
+ */
+export async function deletePerson(
+  tenantId: string,
+  clientId: string,
+  personId: string
+): Promise<{
+  id: string
+  name: string | null
+  removed: "employee" | "connection"
+}> {
+  return withTenant(tenantId, async (db) => {
+    await assertClient(db, tenantId, clientId)
+    const [person] = await db
+      .select({
+        id: people.id,
+        name: people.name,
+        companyId: people.companyId,
+      })
+      .from(people)
+      .where(and(eq(people.tenantId, tenantId), eq(people.id, personId)))
+      .limit(1)
+    if (!person) throw new ClientError("Person not found", 404)
+
+    if (person.companyId === clientId) {
+      await db.execute(sql`
+        update jobs
+        set status = 'done',
+            finished_at = now(),
+            error = 'Stopped because this person was deleted.'
+        where tenant_id = ${tenantId}::uuid
+          and employee_id = ${personId}::uuid
+          and status in ('queued', 'running')
+      `)
+      await db
+        .delete(people)
+        .where(and(eq(people.tenantId, tenantId), eq(people.id, personId)))
+      return { id: person.id, name: person.name, removed: "employee" }
+    }
+
+    const employees = await db
+      .select({ id: people.id })
+      .from(people)
+      .where(and(eq(people.tenantId, tenantId), eq(people.companyId, clientId)))
+    const employeeIds = employees.map((row) => row.id)
+    if (!employeeIds.length) throw new ClientError("Person not found", 404)
+
+    const dropped = await db
+      .delete(relationshipEdges)
+      .where(
+        and(
+          eq(relationshipEdges.tenantId, tenantId),
+          eq(relationshipEdges.targetPersonId, personId),
+          inArray(relationshipEdges.ownerPersonId, employeeIds)
+        )
+      )
+      .returning({ id: relationshipEdges.id })
+    if (!dropped.length) throw new ClientError("Person not found", 404)
+
+    // A person employed somewhere else is a real record. Only this client's link goes.
+    if (!person.companyId) {
+      const [left] = await db
+        .select({ id: relationshipEdges.id })
+        .from(relationshipEdges)
+        .where(
+          and(
+            eq(relationshipEdges.tenantId, tenantId),
+            or(
+              eq(relationshipEdges.targetPersonId, personId),
+              eq(relationshipEdges.ownerPersonId, personId)
+            )
+          )
+        )
+        .limit(1)
+      if (!left) {
+        await db
+          .delete(people)
+          .where(and(eq(people.tenantId, tenantId), eq(people.id, personId)))
+      }
+    }
+    return { id: person.id, name: person.name, removed: "connection" }
   })
 }
 

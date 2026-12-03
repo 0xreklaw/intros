@@ -43,6 +43,7 @@ test("the HTTP endpoint lists the Intros tools", async () => {
     "add_people",
     "import_network",
     "find_intros",
+    "delete_person",
     "enrich_people",
     "get_settings",
     "update_settings",

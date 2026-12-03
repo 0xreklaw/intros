@@ -7,6 +7,7 @@ import {
   ClientError,
   createClient,
   createEmployee,
+  deletePerson,
   getClientDetail,
   importEmployees,
   listClients,
@@ -282,6 +283,15 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
     }
 
     const personRoute = path.match(/^\/api\/clients\/([^/]+)\/people\/([^/]+)$/)
+    if (personRoute && method === "DELETE") {
+      return ok({
+        person: await deletePerson(
+          tenant.id,
+          requireId(personRoute[1]),
+          requireId(personRoute[2])
+        ),
+      })
+    }
     if (personRoute && method === "GET") {
       return ok({
         profile: await getProspectProfile({
