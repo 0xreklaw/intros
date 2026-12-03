@@ -159,6 +159,10 @@ export interface SearchResponse {
   total: number
   /** People still waiting to be read. */
   pending: number
+  /** A worker is rating or reviewing, so this request did not call the model. */
+  queued: boolean
+  /** When the worker last checked in. The page uses it to tell a live job from a stuck one. */
+  jobAt: string | null
   /** Everyone is read and the top matches have not had the agent's review yet. */
   reviewPending: boolean
   /** What the agent did on this request. Null when it did not run. */
@@ -223,4 +227,6 @@ export interface SocialImportResult {
   }[]
   saved: number
   costMicro: number
+  /** The worker will do this import. Nothing has been read yet. */
+  queued?: boolean
 }

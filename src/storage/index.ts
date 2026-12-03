@@ -1,1 +1,1 @@
-export { putObject } from "./client"
+export { putObject, storageConfigured } from "./client"

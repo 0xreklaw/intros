@@ -29,19 +29,19 @@ Two keys switch the paid features on. Without them the app still runs, but canno
 
 All settings are environment variables. `.env.example` lists them with working local values.
 
-| Variable                                   | Default                 | Meaning                                                                    |
-| ------------------------------------------ | ----------------------- | -------------------------------------------------------------------------- |
-| `DATABASE_URL`                             | local `intros_app`      | The app's connection. Must be a role that cannot bypass row-level security |
-| `MIGRATION_DATABASE_URL`                   | `DATABASE_URL`          | The owner role, used only by `npm run db:migrate`                          |
-| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`    | local emulator          | Object storage for raw API responses. The bucket must already exist        |
-| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `test`                  | Storage credentials                                                        |
-| `S3_FORCE_PATH_STYLE`                      | `true`                  | `true` for the emulator, `false` for Cloudflare R2 and S3                  |
-| `TREG_API_KEY`, `TREG_BASE_URL`            | none, `https://treg.to` | Empty turns off every paid lookup                                          |
-| `OPENROUTER_API_KEY`                       | none                    | Empty turns search off                                                     |
-| `OPENROUTER_MODEL`                         | `openai/gpt-4o-mini`    | Model that reads people                                                    |
-| `OPENROUTER_AGENT_MODEL`                   | `OPENROUTER_MODEL`      | Stronger model for the review agent. Must support tool calling             |
-| `APP_TENANT_SLUG`, `APP_TENANT_NAME`       | `default`, `My team`    | The workspace the app shows. Created on first visit                        |
-| `APP_PASSWORD`                             | none                    | Password for the whole app. Required in production                         |
+| Variable                                   | Default                 | Meaning                                                                              |
+| ------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                             | local `intros_app`      | The app's connection. Must be a role that cannot bypass row-level security           |
+| `MIGRATION_DATABASE_URL`                   | `DATABASE_URL`          | The owner role, used only by `npm run db:migrate`                                    |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`    | local emulator          | Optional archive of raw API responses. Empty skips it. The bucket must already exist |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `test`                  | Storage credentials                                                                  |
+| `S3_FORCE_PATH_STYLE`                      | `true`                  | `true` for the emulator, `false` for Cloudflare R2 and S3                            |
+| `TREG_API_KEY`, `TREG_BASE_URL`            | none, `https://treg.to` | Empty turns off every paid lookup                                                    |
+| `OPENROUTER_API_KEY`                       | none                    | Empty turns search off                                                               |
+| `OPENROUTER_MODEL`                         | `openai/gpt-4o-mini`    | Model that reads people                                                              |
+| `OPENROUTER_AGENT_MODEL`                   | `OPENROUTER_MODEL`      | Stronger model for the review agent. Must support tool calling                       |
+| `APP_TENANT_SLUG`, `APP_TENANT_NAME`       | `default`, `My team`    | The workspace the app shows. Created on first visit                                  |
+| `APP_PASSWORD`                             | none                    | Password for the whole app. Required in production                                   |
 
 Search, the budget for fetching profiles, countries to include or exclude, and which networks to read are set in the app, under **Settings**.
 
@@ -60,10 +60,16 @@ Search, the budget for fetching profiles, countries to include or exclude, and w
 
 ## Deploying
 
-The app is one Next.js server plus Postgres and an S3-compatible bucket.
+The app needs Postgres. A bucket is optional: it only stores raw API responses, and lookups still succeed without one.
+
+**Neon.** `neon init` / `neon deploy` write the pooled URL to `DATABASE_URL` and the direct URL to `DATABASE_URL_UNPOOLED`. Leave `MIGRATION_DATABASE_URL` and the `S3_*` variables empty, then `npm run db:migrate` (it uses the direct URL). On Vercel, set the pooled URL for the app, the direct URL for the worker, plus `APP_PASSWORD` and `WORK_QUEUE=1`.
+
+**Worker.** Railway service `worker`, US West (`us-west2`). It builds `Dockerfile.worker` and runs `npm run worker`, which also migrates on startup. Same API keys as the app, the direct database URL, and no `WORK_QUEUE`. One process rates 400 people per pass, eight batches at a time, and reads one network at a time. It checks in every few seconds, so a dead process is picked up again after five minutes and cannot finish a job another worker has taken. The page shows the top 500 after they are ranked; everyone is still rated. On Vercel set `WORK_QUEUE=1` or the request tries to do this work itself and times out.
+
+**Anywhere else.**
 
 1. **Postgres 16.** Create two roles: an owner that runs migrations, and a restricted `NOSUPERUSER NOBYPASSRLS` role for the app. [`docker/postgres/init.sql`](docker/postgres/init.sql) shows the grants. Superusers skip row-level security, so the app must never connect as the owner.
-2. **Bucket.** Create it in R2 or S3 and set the `S3_*` variables.
+2. **Bucket, if you want the raw responses kept.** Create it in R2 or S3 and set the `S3_*` variables. Skip this and the archive is off.
 3. **Image.** `docker build -t intros .` makes the production image.
 4. **Migrate.** `docker run --rm --env-file .env intros npm run db:migrate`, with `MIGRATION_DATABASE_URL` set to the owner role.
 5. **Run.** `docker run -p 3000:3000 --env-file .env intros`. Set `APP_PASSWORD`: in production the app answers 503 until it is set, because every search spends money. Browsers ask for it with the standard sign-in box (any username).

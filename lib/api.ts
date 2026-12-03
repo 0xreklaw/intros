@@ -63,6 +63,11 @@ export const api = {
       "POST",
       `/clients/${clientId}/employees/${employeeId}/import-network`
     ).then((r) => r.result),
+  importStatus: (clientId: string, employeeId: string) =>
+    request<{
+      status: "none" | "queued" | "running" | "done" | "error"
+      error: string | null
+    }>("GET", `/clients/${clientId}/employees/${employeeId}/import-network`),
   saveSocialSettings: (settings: SocialSettings) =>
     request<{ settings: SocialSettings }>(
       "PUT",
@@ -73,12 +78,13 @@ export const api = {
   search: (
     clientId: string,
     query: string | null,
-    step: "read" | "review" = "read"
+    step: "read" | "review" | "watch" = "read"
   ) =>
     request<SearchResponse>("POST", `/clients/${clientId}/search`, {
       query,
-      score: true,
+      score: step === "read",
       review: step === "review",
+      watch: step === "watch",
     }),
   enrich: (clientId: string, personIds: string[], dryRun: boolean) =>
     request<{ summary: EnrichSummary }>("POST", `/clients/${clientId}/enrich`, {

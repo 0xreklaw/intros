@@ -51,6 +51,12 @@ export interface FindParams {
   score: boolean
   /** Run the review agent on the top matches, if there are any it has not seen. */
   review?: boolean
+  /** Worker passes false: it only needs the counts, and building every row is wasted. */
+  results?: boolean
+  /** People to rate in this pass. Defaults to `SCORE_LIMIT`. */
+  scoreLimit?: number
+  /** Batches in flight. Defaults to the model's own limit. */
+  concurrency?: number
 }
 
 /** Identical requests share one run, so a double click or a second tab never pays twice. */
@@ -112,7 +118,7 @@ async function search(params: FindParams): Promise<SearchResponse> {
     const todo = pool
       .filter((p) => judgeable(p) && !judged.has(p.id))
       .sort((a, b) => warmthOf(b) - warmthOf(a))
-      .slice(0, SCORE_LIMIT)
+      .slice(0, params.scoreLimit ?? SCORE_LIMIT)
     if (todo.length) {
       try {
         const brief = await ensureBrief(tenantId, query, qHash)
@@ -122,6 +128,7 @@ async function search(params: FindParams): Promise<SearchResponse> {
           qHash,
           brief,
           people: todo,
+          concurrency: params.concurrency,
         })
         for (const [id, s] of fresh) judged.set(id, s)
       } catch (err) {
@@ -169,7 +176,10 @@ async function search(params: FindParams): Promise<SearchResponse> {
     pending === 0 &&
     reviewTargets(pool, judged).length > 0
 
-  const results = pool.map((p) => view(p, judged.get(p.id), available))
+  const results =
+    params.results === false
+      ? []
+      : pool.map((p) => view(p, judged.get(p.id), available))
   results.sort(
     (a, b) =>
       b.score - a.score ||
@@ -184,6 +194,8 @@ async function search(params: FindParams): Promise<SearchResponse> {
     results: results.slice(0, MAX_RESULTS),
     total: pool.length,
     pending,
+    queued: false,
+    jobAt: null,
     reviewPending,
     agent,
     hiddenByCountry: filtering ? { hidden, unknown: hiddenUnknown } : null,

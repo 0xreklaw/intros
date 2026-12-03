@@ -4,13 +4,24 @@ import { buildObjectKey, contentHash } from "./keys"
 
 let s3: S3Client | null = null
 
+/** Raw responses are archived only when a bucket is configured. */
+export function storageConfigured(): boolean {
+  return Boolean(
+    env.S3_ENDPOINT &&
+    env.S3_BUCKET &&
+    env.S3_ACCESS_KEY_ID &&
+    env.S3_SECRET_ACCESS_KEY
+  )
+}
+
 function getS3Client(): S3Client {
+  if (!storageConfigured()) throw new Error("Object storage is not configured.")
   s3 ??= new S3Client({
     endpoint: env.S3_ENDPOINT,
     region: env.S3_REGION,
     credentials: {
-      accessKeyId: env.S3_ACCESS_KEY_ID,
-      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      accessKeyId: env.S3_ACCESS_KEY_ID!,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
     },
     forcePathStyle: env.S3_FORCE_PATH_STYLE,
   })

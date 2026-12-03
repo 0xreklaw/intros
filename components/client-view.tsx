@@ -60,15 +60,40 @@ export function ClientView({
     setProgress(null)
     try {
       let response = await api.search(client.id, query)
-      // People are read a chunk at a time so no request runs long. Show each step as it lands.
+      let idleSince = Date.now()
+      let lastPending = response.pending
+      let lastJobAt = response.jobAt
+      // People are read a chunk at a time. With a worker, polls only check progress.
       while (
         id === latest.current &&
         response.mode === "llm" &&
-        response.pending > 0 &&
-        !response.error
+        !response.error &&
+        (response.pending > 0 || response.queued)
       ) {
         setSearched(response)
         setCustom(query)
+        if (response.queued) {
+          setProgress(
+            response.pending > 0
+              ? `Waiting for the worker… ${response.pending} to go`
+              : "Reviewing the best matches…"
+          )
+          await new Promise((resolve) => setTimeout(resolve, 4000))
+          const next = await api.search(client.id, query, "watch")
+          const moved =
+            next.pending < lastPending ||
+            (next.jobAt !== null && next.jobAt !== lastJobAt)
+          if (moved) {
+            lastPending = next.pending
+            lastJobAt = next.jobAt
+            idleSince = Date.now()
+          } else if (Date.now() - idleSince > 10 * 60 * 1000) {
+            response = next
+            break
+          }
+          response = next
+          continue
+        }
         setProgress(`Reading people… ${response.pending} to go`)
         const next = await api.search(client.id, query)
         const stuck = next.pending >= response.pending
@@ -78,16 +103,25 @@ export function ClientView({
       if (id !== latest.current) return
       setSearched(response)
       setCustom(query)
-      if (response.pending > 0 && !response.error)
+      if ((response.pending > 0 || response.queued) && !response.error)
         setNotice({
           tone: "error",
           text: `${response.pending} people could not be read. Search again to retry.`,
         })
 
-      // Everyone is read: the agent takes a second look at the best matches.
-      if (response.mode === "llm" && response.reviewPending) {
+      // Local runs review in this request. A worker already reviews before it finishes.
+      if (
+        response.mode === "llm" &&
+        response.reviewPending &&
+        !response.queued &&
+        !response.error
+      ) {
         setProgress("Reviewing the best matches…")
         response = await api.search(client.id, query, "review")
+        while (id === latest.current && response.queued && !response.error) {
+          await new Promise((resolve) => setTimeout(resolve, 4000))
+          response = await api.search(client.id, query, "watch")
+        }
         if (id !== latest.current) return
         setSearched(response)
       }

@@ -8,19 +8,30 @@ const optional = z
   .transform((v) => v?.trim() || undefined)
 
 const envSchema = z.object({
-  /** The app's connection. Must be a NOSUPERUSER / NOBYPASSRLS role so row-level security applies. */
+  /** The app's connection. Prefer Neon's pooled URL (`-pooler`) for request traffic. */
   DATABASE_URL: z
     .string()
     .default("postgresql://intros_app:intros_app@localhost:5433/intros"),
-  /** Owner role for migrations only. Falls back to DATABASE_URL when unset. */
+  /**
+   * Direct (non-pooler) URL from `neon deploy` / `neon env pull`.
+   * Prefer this for migrations, dumps, and session-scoped SQL.
+   */
+  DATABASE_URL_UNPOOLED: optional,
+  /**
+   * Owner role for migrations only. Falls back to DATABASE_URL_UNPOOLED, then DATABASE_URL.
+   * On Neon, leave empty so migrations use the direct URL.
+   */
   MIGRATION_DATABASE_URL: optional,
 
-  /** S3-compatible storage (Cloudflare R2, S3, or the local emulator) for raw API responses. */
-  S3_ENDPOINT: z.string().default("http://localhost:9090"),
+  /**
+   * S3-compatible storage for raw API responses. Leave unset to skip the archive.
+   * The app still runs: people, edges and costs are in Postgres.
+   */
+  S3_ENDPOINT: optional,
   S3_REGION: z.string().default("auto"),
-  S3_ACCESS_KEY_ID: z.string().default("test"),
-  S3_SECRET_ACCESS_KEY: z.string().default("test"),
-  S3_BUCKET: z.string().default("intros-data"),
+  S3_ACCESS_KEY_ID: optional,
+  S3_SECRET_ACCESS_KEY: optional,
+  S3_BUCKET: optional,
   S3_FORCE_PATH_STYLE: z
     .string()
     .default("true")
@@ -46,6 +57,22 @@ const envSchema = z.object({
   APP_TENANT_NAME: z.string().trim().min(1).default("My team"),
   /** Password for the whole app (HTTP basic auth, any username). Required in production. */
   APP_PASSWORD: optional,
+  /**
+   * When set, long work (network imports and rating) is written to `jobs` and a
+   * separate worker runs it. The web process only reads. Set this on Vercel.
+   */
+  WORK_QUEUE: z
+    .string()
+    .optional()
+    .transform((v) => v === "1" || v === "true"),
 })
 
-export const env = envSchema.parse(process.env)
+const parsed = envSchema.parse(process.env)
+
+/** Connection used by `db:migrate` / drizzle-kit: direct URL first, then pooled. */
+export const migrationDatabaseUrl =
+  parsed.MIGRATION_DATABASE_URL ??
+  parsed.DATABASE_URL_UNPOOLED ??
+  parsed.DATABASE_URL
+
+export const env = parsed

@@ -131,6 +131,8 @@ export async function scoreAndSave(params: {
   qHash: string
   brief: SearchBrief
   people: PoolPerson[]
+  /** How many batches to send at once. The worker runs more than a web request does. */
+  concurrency?: number
 }): Promise<Map<string, Judged>> {
   const out = new Map<string, Judged>()
   if (!params.people.length) return out
@@ -139,6 +141,7 @@ export async function scoreAndSave(params: {
     query: params.query,
     brief: params.brief,
     cards: params.people.map((p) => factsText(p.facts)),
+    concurrency: params.concurrency,
   })
   const rows = params.people.flatMap((person, i) => {
     const s = scores[i]

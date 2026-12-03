@@ -1,20 +1,14 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres"
 import pg from "pg"
 import { env } from "../config"
+import { createPgPool } from "./pool"
 import * as schema from "./schema/index"
-
-const { Pool } = pg
 
 // Next.js dev reloads modules often. Reuse one pool so connections are not leaked on every reload.
 const globalForPool = globalThis as unknown as { __referPool?: pg.Pool }
 
 function createPool(): pg.Pool {
-  const created = new Pool({
-    connectionString: env.DATABASE_URL,
-    max: 10,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
-  })
+  const created = createPgPool(env.DATABASE_URL)
   // An idle connection dropped by the server emits "error". Unhandled, it would crash the process.
   created.on("error", (err) => {
     console.error("[postgres] idle client error:", err.message)

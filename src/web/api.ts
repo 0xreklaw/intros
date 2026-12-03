@@ -11,6 +11,7 @@ import {
 } from "../clients/service"
 import { enrichPeople } from "../clients/enrich-people"
 import { findReferrals } from "../clients/finder"
+import { enqueue, latestJob } from "../jobs/queue"
 import { getProspectProfile } from "../clients/person"
 import { importEmployeeNetwork, setEmployeeSocials } from "../clients/social"
 import {
@@ -22,6 +23,7 @@ import {
   saveSocialSettings,
 } from "../clients/settings"
 import { MAX_SEARCH_BUDGET_MICRO, SOCIAL_PLATFORMS } from "../clients/types"
+import { env } from "../config"
 import { getAppTenant } from "./tenant"
 
 /**
@@ -78,6 +80,8 @@ const searchBody = z.object({
   score: z.boolean().default(true),
   /** Run the review agent on the top matches. Separate from reading so no request runs long. */
   review: z.boolean().default(false),
+  /** True asks only for progress. It does not enqueue another copy of the job. */
+  watch: z.boolean().default(false),
 })
 
 const enrichBody = z.object({
@@ -170,7 +174,37 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
           ),
         })
       }
+      if (employeeRoute[3] === "import-network" && method === "GET") {
+        const job = await latestJob({
+          tenantId: tenant.id,
+          kind: "import",
+          clientId,
+          employeeId,
+        })
+        return ok({
+          status: job?.status ?? "none",
+          error: job?.error ?? null,
+        })
+      }
       if (employeeRoute[3] === "import-network" && method === "POST") {
+        if (env.WORK_QUEUE) {
+          await enqueue({
+            tenantId: tenant.id,
+            kind: "import",
+            clientId,
+            employeeId,
+          })
+          return ok({
+            result: {
+              ok: true,
+              queued: true,
+              message: "Queued. The worker is reading this network.",
+              platforms: [],
+              saved: 0,
+              costMicro: 0,
+            },
+          })
+        }
         // Always 200: the result carries ok/message, so the UI can show what went wrong.
         const result = await importEmployeeNetwork({
           tenantId: tenant.id,
@@ -208,6 +242,39 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
       }
       if (sub === "search" && method === "POST") {
         const body = searchBody.parse(await req.readBody())
+        if (env.WORK_QUEUE && (body.score || body.review || body.watch)) {
+          if ((body.score || body.review) && !body.watch) {
+            await enqueue({
+              tenantId: tenant.id,
+              kind: "score",
+              clientId,
+              query: body.query,
+            })
+          }
+          const current = await findReferrals({
+            tenantId: tenant.id,
+            tenantSlug: tenant.slug,
+            clientId,
+            query: body.query,
+            score: false,
+          })
+          const job = await latestJob({
+            tenantId: tenant.id,
+            kind: "score",
+            clientId,
+            query: body.query,
+          })
+          const running = job?.status === "queued" || job?.status === "running"
+          return ok({
+            ...current,
+            queued: running,
+            jobAt: job?.at ?? null,
+            error:
+              job?.status === "error"
+                ? (job.error ?? "Rating failed.")
+                : current.error,
+          })
+        }
         return ok(
           await findReferrals({
             tenantId: tenant.id,

@@ -1,6 +1,6 @@
 import { withTenant } from "../db/client"
 import { enrichmentCalls, sourceObjects } from "../db/schema/index"
-import { putObject } from "../storage/index"
+import { putObject, storageConfigured } from "../storage/index"
 import type { TregCallResult } from "./treg"
 
 /**
@@ -22,7 +22,7 @@ export async function recordCall(params: {
   // The answer is already paid for and in hand. If keeping a copy fails, say so and carry on:
   // losing the archive must not lose the result.
   try {
-    if (result.ok && result.body) {
+    if (result.ok && result.body && storageConfigured()) {
       const put = await putObject({
         tenantId,
         body: JSON.stringify(result.body),

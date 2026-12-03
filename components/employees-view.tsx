@@ -70,17 +70,57 @@ export function EmployeesView({
   async function readNetwork(
     employee: EmployeeView,
     position: string
-  ): Promise<{ saved: number; cost: number; problem: string | null }> {
+  ): Promise<{
+    saved: number
+    cost: number
+    problem: string | null
+    queued: boolean
+    waited: boolean
+  }> {
     setReading(employee.id)
     setNotice({
       tone: "info",
       text: `Finding ${employee.name ?? "their"} accounts and reading their networks${position}…`,
     })
     const result = await api.importNetwork(client.id, employee.id)
+    if (result.queued) {
+      const started = Date.now()
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 4000))
+        const status = await api.importStatus(client.id, employee.id)
+        if (status.status === "done")
+          return {
+            saved: 0,
+            cost: 0,
+            problem: null,
+            queued: false,
+            waited: true,
+          }
+        if (status.status === "error" || status.status === "none")
+          return {
+            saved: 0,
+            cost: 0,
+            problem: status.error ?? "The network read failed.",
+            queued: false,
+            waited: true,
+          }
+        if (Date.now() - started > 90 * 60 * 1000)
+          return {
+            saved: 0,
+            cost: 0,
+            problem:
+              "Still reading. It keeps going in the background, and this page updates when you come back.",
+            queued: false,
+            waited: true,
+          }
+      }
+    }
     return {
       saved: result.saved,
       cost: result.costMicro,
       problem: result.ok ? null : result.message,
+      queued: false,
+      waited: false,
     }
   }
 
@@ -92,10 +132,12 @@ export function EmployeesView({
       setNotice(
         r.problem
           ? { tone: "error", text: r.problem }
-          : {
-              tone: "success",
-              text: `Saved ${r.saved} connections. Cost ${usd(r.cost)}.`,
-            }
+          : r.waited
+            ? { tone: "success", text: "Finished reading this network." }
+            : {
+                tone: "success",
+                text: `Saved ${r.saved} connections. Cost ${usd(r.cost)}.`,
+              }
       )
     } catch (err) {
       setNotice({ tone: "error", text: (err as Error).message })
@@ -131,18 +173,26 @@ export function EmployeesView({
       // Everyone is read; accounts they are missing are looked up on the way.
       let saved = 0
       let cost = 0
+      let queued = 0
+      let waited = 0
       const problems: string[] = []
       for (const [i, employee] of team.entries()) {
         const r = await readNetwork(employee, ` (${i + 1} of ${team.length})`)
         saved += r.saved
         cost += r.cost
+        if (r.queued) queued++
+        if (r.waited && !r.problem) waited++
         if (r.problem) problems.push(r.problem)
       }
 
       const parts = [
-        team.length
-          ? `Saved ${saved} connections from ${team.length} ${team.length === 1 ? "person" : "people"} (cost ${usd(cost)}).`
-          : "There is no one to read yet. Add a person first.",
+        waited
+          ? `Finished reading ${waited} ${waited === 1 ? "network" : "networks"}.`
+          : queued
+            ? `Queued ${queued} ${queued === 1 ? "network" : "networks"}. The worker is reading them.`
+            : team.length
+              ? `Saved ${saved} connections from ${team.length} ${team.length === 1 ? "person" : "people"} (cost ${usd(cost)}).`
+              : "There is no one to read yet. Add a person first.",
         ...problems,
       ].filter(Boolean)
       setNotice({
