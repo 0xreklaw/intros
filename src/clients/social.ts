@@ -310,6 +310,22 @@ const overPlatformBudget = (run: Run) =>
 const BUDGET_NOTE = "Stopped at the $1.00 limit for this network."
 
 /**
+ * Instagram's follower call returns one page, often about 45 people, and no
+ * further token, while reporting a total in the thousands. That page is a
+ * sample, so mutuals cannot be computed from it. The following list does paginate.
+ */
+export function followerSample(input: {
+  have: number
+  page: number
+  next: string | null
+  total: number | null
+}): boolean {
+  if (input.next) return false
+  if (input.total == null) return false
+  return input.have + input.page < input.total
+}
+
+/**
  * Whether another page is worth reading. The cap is how many accounts this one
  * network will keep, not a total shared with the other networks.
  */
@@ -357,14 +373,14 @@ type ListSource = {
 }
 
 /**
- * One page. A cut-off answer is asked for again, and the last good page is kept.
- * A dropped call is already retried inside the treg client, so it is not sent again here.
+ * One page. A short LinkedIn answer is asked for again, and the last good page is kept.
+ * A dropped call is already retried inside the treg client. Asking again for an
+ * Instagram page that has no next token returns the same sample, so that is not repeated.
  */
 async function fetchPage(
   run: Run,
   source: ListSource,
-  cursor: string | null,
-  have: number
+  cursor: string | null
 ): Promise<{ page: Page | null; error: string | null }> {
   let lastError = "treg call failed"
   let lastPage: Page | null = null
@@ -385,12 +401,7 @@ async function fetchPage(
     }
     const page = source.parse(result.body)
     lastPage = page
-    const cutShort =
-      page.total != null &&
-      !page.next &&
-      have + page.accounts.length < page.total &&
-      page.accounts.length >= 40
-    if (!page.retry && !cutShort) return { page, error: null }
+    if (!page.retry) return { page, error: null }
   }
   if (lastPage) return { page: lastPage, error: null }
   return { page: null, error: lastError }
@@ -423,7 +434,7 @@ async function readList(
       failure = failure ?? BUDGET_NOTE
       break
     }
-    const got = await fetchPage(run, source, cursor, accounts.length)
+    const got = await fetchPage(run, source, cursor)
     if (!got.page) {
       failure = got.error
       break
@@ -494,7 +505,7 @@ async function readTwoWay(
   platform: "x" | "instagram",
   handle: string,
   mutualOnly: boolean
-): Promise<{ links: Link[]; error: string | null }> {
+): Promise<{ links: Link[]; error: string | null; sampled: boolean }> {
   const followers: Account[] = []
   const following: Account[] = []
   let followerCursor: string | null = null
@@ -502,12 +513,15 @@ async function readTwoWay(
   let followerOpen = true
   let followingOpen = true
   let failure: string | null = null
+  // A one-page follower sample cannot show who follows each other. Keep who they follow.
+  let followersAreSample = false
+  const mutualsOnly = () => mutualOnly && !followersAreSample
 
   for (let pages = 0; pages < MAX_PAGES; pages++) {
     const kept = selectAccounts(
       followers,
       following,
-      mutualOnly,
+      mutualsOnly(),
       run.maxPerList
     )
     if (
@@ -521,7 +535,7 @@ async function readTwoWay(
     )
       break
     if (
-      mutualOnly &&
+      mutualsOnly() &&
       ((!followerOpen && !followers.length) ||
         (!followingOpen && !following.length))
     )
@@ -535,13 +549,21 @@ async function readTwoWay(
       const got = await fetchPage(
         run,
         directionSource(run, platform, handle, "followers"),
-        followerCursor,
-        followers.length
+        followerCursor
       )
       if (!got.page) {
         failure = got.error
         followerOpen = false
       } else {
+        if (
+          followerSample({
+            have: followers.length,
+            page: got.page.accounts.length,
+            next: got.page.next,
+            total: got.page.total ?? null,
+          })
+        )
+          followersAreSample = true
         followers.push(...got.page.accounts)
         followerCursor = got.page.next
         followerOpen = Boolean(got.page.next)
@@ -551,8 +573,7 @@ async function readTwoWay(
       const got = await fetchPage(
         run,
         directionSource(run, platform, handle, "following"),
-        followingCursor,
-        following.length
+        followingCursor
       )
       if (!got.page) {
         failure = got.error
@@ -568,17 +589,18 @@ async function readTwoWay(
   const links = selectAccounts(
     followers,
     following,
-    mutualOnly,
+    mutualsOnly(),
     run.maxPerList
   ).map((link) => ({ ...link, strength: strengthOf(link.type) }))
-  if (!links.length && failure) return { links: [], error: failure }
-  return { links, error: null }
+  if (!links.length && failure)
+    return { links: [], error: failure, sampled: false }
+  return { links, error: null, sampled: followersAreSample }
 }
 
 async function readLinkedin(
   run: Run,
   profileUrl: string
-): Promise<{ links: Link[]; error: string | null }> {
+): Promise<{ links: Link[]; error: string | null; sampled: boolean }> {
   const followers = await readList(
     run,
     listSource(
@@ -589,7 +611,8 @@ async function readLinkedin(
     ),
     run.maxPerList
   )
-  if (followers.error) return { links: [], error: followers.error }
+  if (followers.error)
+    return { links: [], error: followers.error, sampled: false }
   return {
     links: followers.accounts.map((account) => ({
       account,
@@ -597,6 +620,7 @@ async function readLinkedin(
       strength: LINKEDIN_STRENGTH,
     })),
     error: null,
+    sampled: false,
   }
 }
 
@@ -854,7 +878,7 @@ export async function importEmployeeNetwork(params: {
       message:
         platform === "linkedin"
           ? `${saved} followers.`
-          : settings.mutualOnly
+          : settings.mutualOnly && !read.sampled
             ? `${saved} mutual follows.`
             : `${saved} accounts.`,
     })

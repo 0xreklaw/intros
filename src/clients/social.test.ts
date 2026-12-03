@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { selectAccounts, shouldReadMore } from "./social"
+import { followerSample, selectAccounts, shouldReadMore } from "./social"
 
 const person = (id: string) => ({ id })
 
@@ -20,6 +20,34 @@ test("each network keeps its own cap, and mutuals are what count when asked", ()
     ["a", "b", "c", "d", "e"]
   )
   assert.equal(selectAccounts(followers, following, false, 2).length, 2)
+})
+
+test("one page of followers against a huge total is a sample, so following is kept", () => {
+  assert.equal(
+    followerSample({ have: 0, page: 45, next: null, total: 120_000 }),
+    true
+  )
+  assert.equal(
+    followerSample({ have: 45, page: 10, next: null, total: 55 }),
+    false
+  )
+  assert.equal(
+    followerSample({ have: 0, page: 45, next: "more", total: 120_000 }),
+    false
+  )
+
+  const followers = ["a", "b"].map(person)
+  const following = ["b", "c", "d"].map(person)
+  const kept = selectAccounts(followers, following, false, 200)
+  assert.deepEqual(
+    kept.map((link) => [link.account.id, link.type]),
+    [
+      ["a", "follower"],
+      ["b", "mutual"],
+      ["c", "following"],
+      ["d", "following"],
+    ]
+  )
 })
 
 test("a network keeps reading until its own cap is full", () => {
