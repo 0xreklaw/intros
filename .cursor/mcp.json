@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "intros": {
+      "command": "node",
+      "args": ["--import", "tsx", "src/scripts/mcp.ts"]
+    }
+  }
+}

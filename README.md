@@ -18,6 +18,27 @@ npm run dev                   # http://localhost:3000
 
 Open the app, add a client (a name and a website), and press **Find connections**. The first visit creates your workspace; nothing needs seeding.
 
+## Use it from an agent
+
+The same product speaks MCP, so Cursor, ChatGPT, Claude, and VS Code can run it. The tools are the app: list clients, import people, read their networks, and search.
+
+**On this machine.** The repo already has the config. Restart the client once if Intros is not listed.
+
+| Client | Config |
+| --- | --- |
+| Cursor | [`.cursor/mcp.json`](.cursor/mcp.json) |
+| Claude Code | [`.mcp.json`](.mcp.json) |
+| VS Code | [`.vscode/mcp.json`](.vscode/mcp.json) |
+
+The server is a local process (`npm run mcp`). It reads `.env` and the database. The website does not have to be running.
+
+**From a hosted agent** (ChatGPT, or Cursor pointed at a URL). The app serves MCP at `/mcp` while `npm run dev` or the deployed app is up.
+
+- Header, when the client can set one: URL `https://<host>/mcp`, header `Authorization: Bearer <APP_PASSWORD>`.
+- URL only, which is what ChatGPT asks for: `https://<host>/mcp?token=<APP_PASSWORD>`, and choose **No authentication**. The token is the app password. Percent-encode it if it contains `&` or `#`.
+
+ChatGPT: Plugins, then **Add custom MCP server**, then paste that URL. Locally, with no password set, `http://127.0.0.1:3000/mcp` is open. Production stays off until `APP_PASSWORD` is set. `GET /api/health` is still open.
+
 Two keys switch the paid features on. Without them the app still runs, but cannot look anyone up or rate anyone.
 
 | Key                  | Used for                                              | Get it                                 |
@@ -41,7 +62,7 @@ All settings are environment variables. `.env.example` lists them with working l
 | `OPENROUTER_MODEL`                         | `openai/gpt-4o-mini`    | Model that reads people                                                              |
 | `OPENROUTER_AGENT_MODEL`                   | `OPENROUTER_MODEL`      | Stronger model for the review agent. Must support tool calling                       |
 | `APP_TENANT_SLUG`, `APP_TENANT_NAME`       | `default`, `My team`    | The workspace the app shows. Created on first visit                                  |
-| `APP_PASSWORD`                             | none                    | Password for the whole app. Required in production                                   |
+| `APP_PASSWORD`                             | none                    | Password for the app and for MCP. Required in production                             |
 
 Search, the budget for fetching profiles, countries to include or exclude, and which networks to read are set in the app, under **Settings**.
 
@@ -56,6 +77,7 @@ Search, the budget for fetching profiles, countries to include or exclude, and w
 | `npm run verify`             | Typecheck, lint, format check and tests: what CI runs                 |
 | `npm test`                   | Unit tests (no network, no database)                                  |
 | `npm run eval`               | Check search quality against the real model. Needs a key, costs cents |
+| `npm run mcp`                | MCP server on stdio, for a local agent                                 |
 | `npm run format`             | Format everything with Prettier                                       |
 
 ## Deploying
@@ -125,6 +147,7 @@ Search needs `OPENROUTER_API_KEY`. Without it the page says so and the search bo
 ```
 app/              Next.js pages and the /api route
   api/[...path]/  one handler that calls src/web/api.ts
+  mcp/            MCP endpoint, the same API for agents
 components/       React components; ui/ holds the shadcn primitives
 lib/              browser helpers: API client, filters, formatting
 proxy.ts          the APP_PASSWORD gate
@@ -135,7 +158,8 @@ src/
   storage/        S3 client for raw responses
   db/             Drizzle schema, tenant-scoped transactions, RLS policies
   web/            JSON API and the tenant lookup
-  scripts/        migrate.ts, eval.ts
+  mcp/            tools agents call; they go through the JSON API
+  scripts/        migrate.ts, worker.ts, mcp.ts, eval.ts
 drizzle/          generated migrations
 ```
 
