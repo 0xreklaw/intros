@@ -1,10 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto"
 
 /**
- * Gate for the MCP endpoint. The browser keeps using basic auth. Agents that can
- * set a header send `Authorization: Bearer <APP_PASSWORD>`. Clients that can only
- * store a URL (ChatGPT's "no authentication") put the same password in
- * `?token=` or as `/mcp/<password>`.
+ * Gate for the MCP endpoint. Agents that can set a header send
+ * `Authorization: Bearer <APP_PASSWORD>`. Clients that can only store a URL
+ * (ChatGPT's "no authentication") put the same password in `?token=` or as
+ * `/mcp/<password>`. The website uses its own cookie and does not come through here.
  */
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"])

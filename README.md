@@ -94,7 +94,7 @@ The app needs Postgres. A bucket is optional: it only stores raw API responses, 
 2. **Bucket, if you want the raw responses kept.** Create it in R2 or S3 and set the `S3_*` variables. Skip this and the archive is off.
 3. **Image.** `docker build -t intros .` makes the production image.
 4. **Migrate.** `docker run --rm --env-file .env intros npm run db:migrate`, with `MIGRATION_DATABASE_URL` set to the owner role.
-5. **Run.** `docker run -p 3000:3000 --env-file .env intros`. Set `APP_PASSWORD`: in production the app answers 503 until it is set, because every search spends money. Browsers ask for it with the standard sign-in box (any username).
+5. **Run.** `docker run -p 3000:3000 --env-file .env intros`. Set `APP_PASSWORD`: in production the app answers 503 until it is set, because every search spends money. The website asks for the password on the page and keeps it in a cookie.
 
 `GET /api/health` returns 200 when the database is reachable. It needs no password, so load balancers can use it.
 
@@ -150,7 +150,7 @@ app/              Next.js pages and the /api route
   mcp/            MCP endpoint, the same API for agents
 components/       React components; ui/ holds the shadcn primitives
 lib/              browser helpers: API client, filters, formatting
-proxy.ts          the APP_PASSWORD gate
+proxy.ts          the APP_PASSWORD gate (page form, cookie, or bearer token)
 src/
   clients/        the product: clients, people, networks, finder, settings
   intelligence/   prompts, the model client, scoring rules, the review agent
