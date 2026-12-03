@@ -19,6 +19,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/scripts/migrate.ts",
     "worker": "tsx src/scripts/worker.ts",
+    "mcp": "tsx src/scripts/mcp.ts",
     "eval": "tsx src/scripts/eval.ts"
   },
   "dependencies": {

@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // pg is a Node-only package: keep it out of the bundle.
-  serverExternalPackages: ["pg"],
+  serverExternalPackages: ["pg", "@modelcontextprotocol/server"],
   poweredByHeader: false,
   async headers() {
     return [

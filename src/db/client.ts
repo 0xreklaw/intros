@@ -45,3 +45,12 @@ export async function withTenant<T>(
     client.release()
   }
 }
+
+let closed = false
+
+/** Close the pool. The stdio MCP process calls this when the client disconnects. */
+export async function closeDb(): Promise<void> {
+  if (closed) return
+  closed = true
+  await pool.end()
+}

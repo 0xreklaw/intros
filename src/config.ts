@@ -55,7 +55,11 @@ const envSchema = z.object({
     .default("default"),
   /** Name of the workspace, used when it is first created. */
   APP_TENANT_NAME: z.string().trim().min(1).default("My team"),
-  /** Password for the whole app (HTTP basic auth, any username). Required in production. */
+  /**
+   * Password for the whole app. Browsers send HTTP basic auth (any username).
+   * Agents send `Authorization: Bearer`, or, when a client can only store a URL,
+   * `https://<host>/mcp?token=<password>`. Required in production.
+   */
   APP_PASSWORD: optional,
   /**
    * When set, long work (network imports and rating) is written to `jobs` and a
