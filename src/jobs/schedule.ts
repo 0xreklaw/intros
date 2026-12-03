@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm"
 import { findReferrals } from "../clients/finder"
 import { db, withTenant } from "../db/client"
+import { tregShouldRetryMessage } from "../enrichment/treg"
 import { enqueue, latestJob } from "./queue"
 
 /**
@@ -16,6 +17,21 @@ export function shouldScheduleScore(input: {
 }): boolean {
   if (input.active || input.failed) return false
   return input.pending > 0 || input.reviewPending
+}
+
+/** How many times a dropped import is put back before it is left alone. */
+export const IMPORT_RETRY_LIMIT = 3
+
+/**
+ * A treg timeout or a saturated pool is put back in the queue. Anything else,
+ * including a read that came back with nobody, stays as it finished.
+ */
+export function shouldRetryImport(input: {
+  message: string
+  recentFailures: number
+}): boolean {
+  if (input.recentFailures >= IMPORT_RETRY_LIMIT) return false
+  return tregShouldRetryMessage(input.message)
 }
 
 function rowsOf<T>(result: { rows?: T[] } | T[]): T[] {

@@ -176,6 +176,25 @@ export async function touch(id: string, attempt: number): Promise<void> {
   if (!rowsOf(result).length) throw new LostClaim()
 }
 
+/** Import failures for this person in the last six hours, including the one just written. */
+export async function recentImportFailures(job: {
+  tenantId: string
+  clientId: string
+  employeeId: string
+}): Promise<number> {
+  const result = await db.execute<{ n: number }>(sql`
+    select count(*)::int as n
+    from jobs
+    where tenant_id = ${job.tenantId}::uuid
+      and kind = 'import'
+      and client_id = ${job.clientId}::uuid
+      and employee_id = ${job.employeeId}::uuid
+      and status = 'error'
+      and finished_at > now() - interval '6 hours'
+  `)
+  return Number(rowsOf(result)[0]?.n ?? 0)
+}
+
 export async function finish(
   id: string,
   attempt: number,

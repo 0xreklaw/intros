@@ -10,11 +10,12 @@ import {
   enqueue,
   finish,
   LostClaim,
+  recentImportFailures,
   releaseStale,
   touch,
   type Job,
 } from "../jobs/queue"
-import { scheduleOutstanding } from "../jobs/schedule"
+import { scheduleOutstanding, shouldRetryImport } from "../jobs/schedule"
 import { runMigrations } from "./migrate"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -35,6 +36,8 @@ const SCORE_CONCURRENCY = 8
 
 /** How often an idle worker looks for clients that still need a rating. */
 const SWEEP_MS = 20_000
+/** Breathing room after treg drops a call, before that import is queued again. */
+const IMPORT_RETRY_PAUSE_MS = 15_000
 
 async function slugOf(tenantId: string): Promise<string> {
   const [row] = await db
@@ -185,6 +188,23 @@ async function main() {
         const message = (err as Error).message.slice(0, 500)
         console.error(`${job.kind} failed: ${message}`)
         await finish(job.id, job.attempt, message)
+        if (job.kind === "import" && job.employeeId) {
+          const recentFailures = await recentImportFailures({
+            tenantId: job.tenantId,
+            clientId: job.clientId,
+            employeeId: job.employeeId,
+          })
+          if (shouldRetryImport({ message, recentFailures })) {
+            console.log("treg dropped this import; it goes back in the queue")
+            await sleep(IMPORT_RETRY_PAUSE_MS)
+            await enqueue({
+              tenantId: job.tenantId,
+              kind: "import",
+              clientId: job.clientId,
+              employeeId: job.employeeId,
+            })
+          }
+        }
       }
     } catch (err) {
       const cause = (err as { cause?: { message?: string } }).cause?.message

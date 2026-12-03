@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { shouldScheduleScore } from "./schedule"
+import { shouldRetryImport, shouldScheduleScore } from "./schedule"
 
 test("unread people are queued", () => {
   assert.equal(
@@ -45,6 +45,31 @@ test("a failed rating is not retried by the sweep", () => {
       reviewPending: true,
       active: false,
       failed: true,
+    }),
+    false
+  )
+})
+
+test("a dropped import is queued again, and the third failure is left", () => {
+  assert.equal(
+    shouldRetryImport({
+      message:
+        "LinkedIn: treg unreachable: The operation was aborted due to timeout",
+      recentFailures: 1,
+    }),
+    true
+  )
+  assert.equal(
+    shouldRetryImport({
+      message: "Instagram: 0 mutual follows.",
+      recentFailures: 1,
+    }),
+    false
+  )
+  assert.equal(
+    shouldRetryImport({
+      message: "treg 503: database pool is saturated",
+      recentFailures: 3,
     }),
     false
   )

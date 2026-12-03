@@ -356,7 +356,10 @@ type ListSource = {
   parse: (body: unknown) => Page
 }
 
-/** One page. A failed call is retried. A cut-off answer is asked for again, and the last good page is kept. */
+/**
+ * One page. A cut-off answer is asked for again, and the last good page is kept.
+ * A dropped call is already retried inside the treg client, so it is not sent again here.
+ */
 async function fetchPage(
   run: Run,
   source: ListSource,
@@ -378,7 +381,7 @@ async function fetchPage(
     })
     if (!result.ok) {
       lastError = result.error ?? lastError
-      continue
+      break
     }
     const page = source.parse(result.body)
     lastPage = page
