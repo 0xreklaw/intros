@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { after, test } from "node:test"
+import { sql } from "drizzle-orm"
 import { mcpHandler, withoutSecret } from "./http"
-import { closeDb } from "../db/client"
+import { closeDb, db } from "../db/client"
 import { chatgptPrompt, claudePrompt, cursorPrompt, mcpUrl } from "./setup"
 
 const PASSWORD = process.env.APP_PASSWORD ?? ""
@@ -58,6 +59,15 @@ async function callTool(
   }
 }
 
+/** Live tool calls need Postgres. Skip them in CI when none is listening. */
+let liveDb = false
+try {
+  await db.execute(sql`select 1`)
+  liveDb = true
+} catch {
+  liveDb = false
+}
+
 after(async () => {
   await closeDb()
 })
@@ -87,6 +97,7 @@ test("tools/list exposes every product tool", async () => {
     "list_clients",
     "get_client",
     "add_client",
+    "add_people",
     "add_employee",
     "import_employees",
     "set_employee_accounts",
@@ -102,43 +113,55 @@ test("tools/list exposes every product tool", async () => {
   }
 })
 
-test("list_clients and get_settings read the live workspace", async () => {
-  const listed = await callTool("list_clients", {}, 3)
-  assert.notEqual(listed.isError, true, listed.content[0]?.text)
-  const clients = listed.structuredContent?.clients as
-    { id: string; name: string }[] | undefined
-  assert.ok(Array.isArray(clients))
-  assert.ok(clients.length > 0, "expected at least one client in the DB")
+test(
+  "list_clients and get_settings read the live workspace",
+  { skip: !liveDb },
+  async () => {
+    const listed = await callTool("list_clients", {}, 3)
+    assert.notEqual(listed.isError, true, listed.content[0]?.text)
+    const clients = listed.structuredContent?.clients as
+      { id: string; name: string }[] | undefined
+    assert.ok(Array.isArray(clients))
+    assert.ok(clients.length > 0, "expected at least one client in the DB")
 
-  const settings = await callTool("get_settings", {}, 4)
-  assert.notEqual(settings.isError, true, settings.content[0]?.text)
-  const blocked = (
-    settings.structuredContent?.countries as { blocked?: string[] } | undefined
-  )?.blocked
-  assert.ok(Array.isArray(blocked))
-  assert.ok(blocked.includes("IN"), "India should stay on the never-show list")
-  assert.ok(blocked.includes("PH"), "Philippines should stay blocked")
-  assert.ok(!blocked.includes("NG"), "Africa (Nigeria) must stay visible")
-})
+    const settings = await callTool("get_settings", {}, 4)
+    assert.notEqual(settings.isError, true, settings.content[0]?.text)
+    const blocked = (
+      settings.structuredContent?.countries as
+        { blocked?: string[] } | undefined
+    )?.blocked
+    assert.ok(Array.isArray(blocked))
+    assert.ok(
+      blocked.includes("IN"),
+      "India should stay on the never-show list"
+    )
+    assert.ok(blocked.includes("PH"), "Philippines should stay blocked")
+    assert.ok(!blocked.includes("NG"), "Africa (Nigeria) must stay visible")
+  }
+)
 
-test("get_client and find_intros watch mode stay cheap", async () => {
-  const listed = await callTool("list_clients", {}, 5)
-  const clients = listed.structuredContent?.clients as { id: string }[]
-  const clientId = clients[0]!.id
+test(
+  "get_client and find_intros watch mode stay cheap",
+  { skip: !liveDb },
+  async () => {
+    const listed = await callTool("list_clients", {}, 5)
+    const clients = listed.structuredContent?.clients as { id: string }[]
+    const clientId = clients[0]!.id
 
-  const detail = await callTool("get_client", { clientId }, 6)
-  assert.notEqual(detail.isError, true, detail.content[0]?.text)
-  assert.ok(detail.structuredContent?.client)
+    const detail = await callTool("get_client", { clientId }, 6)
+    assert.notEqual(detail.isError, true, detail.content[0]?.text)
+    assert.ok(detail.structuredContent?.client)
 
-  const search = await callTool(
-    "find_intros",
-    { clientId, score: false, review: false, watch: true },
-    7
-  )
-  assert.notEqual(search.isError, true, search.content[0]?.text)
-  assert.equal(typeof search.structuredContent?.query, "string")
-  assert.ok(Array.isArray(search.structuredContent?.results))
-})
+    const search = await callTool(
+      "find_intros",
+      { clientId, score: false, review: false, watch: true },
+      7
+    )
+    assert.notEqual(search.isError, true, search.content[0]?.text)
+    assert.equal(typeof search.structuredContent?.query, "string")
+    assert.ok(Array.isArray(search.structuredContent?.results))
+  }
+)
 
 test("bad ids fail cleanly instead of crashing the server", async () => {
   const result = await callTool("get_client", { clientId: "not-a-uuid" }, 8)
