@@ -203,9 +203,12 @@ export function ClientView({
   useEffect(() => {
     const unfinished =
       initial.queued || initial.pending > 0 || initial.reviewPending
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initial.automatic) {
-      if (unfinished || searched !== null) void follow(custom)
+      if (unfinished || searched !== null) {
+        // The page is watching a job the worker already started.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        void follow(custom)
+      }
       return
     }
     if (unfinished || searched !== null) void run(custom)
