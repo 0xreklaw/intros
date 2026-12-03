@@ -20,7 +20,7 @@ A client is a company. Start with list_clients.
 
 add_people adds specific people and starts the rest on its own: their network is read, then everyone is rated and the best matches are reviewed. Pass names, or people with an optional company. For a name with no company, the current company is found and added as a client, and the person is added there. A company you name is created when it is not already a client. Pass the whole list in one call. Set start to false to only add them. If a result says queued, the worker is still reading. import_network_status reports that import. You do not need the website open, and you do not need to stay on the call until it finishes.
 
-add_client adds a company by name and website and immediately starts reading who works there and who they know. add_employee adds one person to a client and starts that read too. Rating and review follow the read.
+add_client adds a company by name and website and immediately starts reading who works there and who they know. delete_client removes that company, its employees, and the introductions stored on them. A person who works at a different client is left there. Read list_clients first so you delete the right company. add_employee adds one person to a client and starts that read too. Rating and review follow the read.
 
 Each employee needs handles, not URLs, on the networks turned on in settings. Read them from get_client, then set_employee_accounts. Send all three handles: null clears one. import_network then reads who they follow and who follows them. It spends money (it stops around one dollar) and can take a few minutes. If the result says queued, the worker continues, then rates and reviews. import_network_status reports the import.
 
@@ -165,6 +165,20 @@ export function createIntrosServer(): McpServer {
       annotations: writes,
     },
     async (body) => run("POST", "/api/clients", body)
+  )
+
+  server.registerTool(
+    "delete_client",
+    {
+      title: "Delete client",
+      description:
+        "Delete a client company, its employees, and the introductions stored on them. A person who works at a different client is left there. Pass the client id from list_clients. Read the list first when two companies have similar names.",
+      inputSchema: z.object({
+        clientId: id.describe("Client id from list_clients."),
+      }),
+      annotations: destructive,
+    },
+    async ({ clientId }) => run("DELETE", `/api/clients/${clientId}`)
   )
 
   server.registerTool(

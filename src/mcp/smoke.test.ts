@@ -97,6 +97,7 @@ test("tools/list exposes every product tool", async () => {
     "list_clients",
     "get_client",
     "add_client",
+    "delete_client",
     "add_people",
     "add_employee",
     "import_employees",

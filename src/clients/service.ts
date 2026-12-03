@@ -287,6 +287,80 @@ export async function createClient(
   })
 }
 
+/**
+ * Delete a client company. Employees go with it, and so do the introductions
+ * stored on them. A person who works at a different client is left there.
+ */
+export async function deleteClient(
+  tenantId: string,
+  clientId: string
+): Promise<{ id: string; name: string }> {
+  return withTenant(tenantId, async (db) => {
+    const client = await assertClient(db, tenantId, clientId)
+
+    await db.execute(sql`
+      update jobs
+      set status = 'done',
+          finished_at = now(),
+          error = 'Stopped because this company was deleted.'
+      where tenant_id = ${tenantId}::uuid
+        and client_id = ${clientId}::uuid
+        and status in ('queued', 'running')
+    `)
+
+    const employees = await db
+      .select({ id: people.id })
+      .from(people)
+      .where(and(eq(people.tenantId, tenantId), eq(people.companyId, clientId)))
+    const employeeIds = employees.map((row) => row.id)
+
+    const contacts = employeeIds.length
+      ? await db
+          .selectDistinct({ id: relationshipEdges.targetPersonId })
+          .from(relationshipEdges)
+          .where(
+            and(
+              eq(relationshipEdges.tenantId, tenantId),
+              inArray(relationshipEdges.ownerPersonId, employeeIds)
+            )
+          )
+      : []
+    const staff = new Set(employeeIds)
+    const contactIds = contacts
+      .map((row) => row.id)
+      .filter((id) => !staff.has(id))
+
+    if (employeeIds.length) {
+      await db
+        .delete(people)
+        .where(
+          and(eq(people.tenantId, tenantId), eq(people.companyId, clientId))
+        )
+    }
+
+    // Someone known only through this company has no employer and no remaining tie.
+    if (contactIds.length) {
+      await db.execute(sql`
+        delete from people p
+        where p.tenant_id = ${tenantId}::uuid
+          and p.company_id is null
+          and p.id in ${inList(contactIds)}
+          and not exists (
+            select 1 from relationship_edges e
+            where e.tenant_id = p.tenant_id
+              and (e.owner_person_id = p.id or e.target_person_id = p.id)
+          )
+      `)
+    }
+
+    await db
+      .delete(companies)
+      .where(and(eq(companies.tenantId, tenantId), eq(companies.id, clientId)))
+
+    return { id: client.id, name: client.name }
+  })
+}
+
 interface Identity {
   provider: SocialPlatform
   providerId: string

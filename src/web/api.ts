@@ -7,6 +7,7 @@ import {
   ClientError,
   createClient,
   createEmployee,
+  deleteClient,
   deletePerson,
   getClientDetail,
   importEmployees,
@@ -310,6 +311,9 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
       const clientId = requireId(m[1])
       const sub = m[2]
 
+      if (!sub && method === "DELETE") {
+        return ok({ client: await deleteClient(tenant.id, clientId) })
+      }
       if (!sub && method === "GET") {
         const detail = await getClientDetail(tenant.id, clientId)
         if (!detail) throw new ClientError("Client not found", 404)
