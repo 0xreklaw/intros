@@ -35,6 +35,19 @@ export const api = {
     request<{ client: { id: string } }>("POST", "/clients", body).then(
       (r) => r.client
     ),
+  addPeople: (body: {
+    names: string[]
+    company?: string | null
+    start?: boolean
+  }) =>
+    request<{
+      results: {
+        name: string
+        ok: boolean
+        message: string
+        clientId: string | null
+      }[]
+    }>("POST", "/people", body),
   createEmployee: (clientId: string, body: { name: string }) =>
     request<{ employee: { id: string } }>(
       "POST",

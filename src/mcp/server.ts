@@ -12,7 +12,11 @@ import { routeApi, type ApiResponse } from "../web/api"
 
 const INSTRUCTIONS = `Intros finds people your clients can introduce you to.
 
-A client is a company. Start with list_clients. add_client takes a name and a website. import_employees pulls people who work there (this spends money), or add_employee adds one person by name.
+A client is a company. Start with list_clients.
+
+add_people adds specific people and starts reading who they know. Pass names, or people with an optional company. For a name with no company, the current company is found and added as a client, and the person is added there. A company you name is created when it is not already a client. Pass the whole list in one call. Set start to false to only add them. If a result says queued, poll import_network_status with that clientId and employeeId.
+
+add_client adds a company by name and website, with no people yet. import_employees then pulls people who work there (this spends money). add_employee adds one person to a client you already have, without starting a lookup.
 
 Each employee needs handles, not URLs, on the networks turned on in settings. Read them from get_client, then set_employee_accounts. Send all three handles: null clears one. import_network then reads who they follow and who follows them. It spends money (it stops around one dollar) and can take a few minutes. If the result says queued, poll import_network_status.
 
@@ -147,6 +151,56 @@ export function createIntrosServer(): McpServer {
       annotations: writes,
     },
     async (body) => run("POST", "/api/clients", body)
+  )
+
+  server.registerTool(
+    "add_people",
+    {
+      title: "Add people",
+      description:
+        "Add one or more people by full name and start reading who they know. With no company, each person's current company is found and added as a client, or they are added to that company if it already exists. Pass company or clientId to put them on a company you name. Pass the whole list in one call. Set start to false to only add them. If a result says queued, poll import_network_status.",
+      inputSchema: z.object({
+        people: z
+          .array(
+            z.object({
+              name: z.string().trim().min(1).max(200),
+              company: z
+                .string()
+                .trim()
+                .max(200)
+                .nullish()
+                .describe("Company to use. Omit to use their current company."),
+              clientId: id
+                .nullish()
+                .describe("Existing client to add them to."),
+            })
+          )
+          .max(50)
+          .optional(),
+        names: z
+          .array(z.string().trim().min(1).max(200))
+          .max(50)
+          .optional()
+          .describe(
+            "A plain list of full names, when every person should be looked up."
+          ),
+        company: z
+          .string()
+          .trim()
+          .max(200)
+          .nullish()
+          .describe("Company for every name in names."),
+        clientId: id
+          .nullish()
+          .describe("Existing client for every name in names."),
+        start: z
+          .boolean()
+          .optional()
+          .describe("Start reading their networks. Defaults to true."),
+      }),
+      annotations: paid,
+    },
+    async (body) => run("POST", "/api/people", body)
   )
 
   server.registerTool(

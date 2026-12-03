@@ -40,6 +40,7 @@ test("the HTTP endpoint lists the Intros tools", async () => {
   for (const name of [
     "list_clients",
     "add_client",
+    "add_people",
     "import_network",
     "find_intros",
     "enrich_people",

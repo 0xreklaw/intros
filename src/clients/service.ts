@@ -9,6 +9,7 @@ import {
 } from "../db/schema/index"
 import { recordCall, tregCall, tregConfigured } from "../enrichment/index"
 import { queryHash } from "../intelligence/context"
+import { companyKey } from "./names"
 import { text } from "./parse"
 import { getDefaultQuery } from "./settings"
 import {
@@ -389,6 +390,60 @@ export async function upsertPerson(
       .onConflictDoNothing()
   }
   return { id, created }
+}
+
+/**
+ * A client company, created when none matches. An existing company with the same
+ * name (aside from case and a legal suffix) or the same domain is promoted to a
+ * client instead of duplicated. Domain may be empty: a person can be added before
+ * a website is known.
+ */
+export async function ensureClient(
+  db: Database,
+  tenantId: string,
+  input: { name: string; domain?: string | null }
+): Promise<{ id: string; name: string; created: boolean }> {
+  const name = input.name.trim()
+  if (!name) throw new ClientError("Company name is required", 400)
+  const domain = input.domain ? normalizeDomain(input.domain) : null
+
+  const rows = await db
+    .select()
+    .from(companies)
+    .where(eq(companies.tenantId, tenantId))
+
+  const byDomain = domain
+    ? rows.find((row) => row.domain === domain)
+    : undefined
+  const key = companyKey(name)
+  const byName =
+    byDomain ??
+    rows.find((row) => row.name.toLowerCase() === name.toLowerCase()) ??
+    (key ? rows.find((row) => companyKey(row.name) === key) : undefined)
+
+  if (byName) {
+    const taken =
+      domain !== null &&
+      !byName.domain &&
+      rows.some((row) => row.id !== byName.id && row.domain === domain)
+    if (!byName.isClient || (domain && !byName.domain && !taken)) {
+      await db
+        .update(companies)
+        .set({
+          isClient: true,
+          ...(domain && !byName.domain && !taken ? { domain } : {}),
+          updatedAt: now(),
+        })
+        .where(eq(companies.id, byName.id))
+    }
+    return { id: byName.id, name: byName.name, created: false }
+  }
+
+  const [row] = await db
+    .insert(companies)
+    .values({ tenantId, name, domain, isClient: true })
+    .returning()
+  return { id: row!.id, name: row!.name, created: true }
 }
 
 export async function findOrCreateCompany(

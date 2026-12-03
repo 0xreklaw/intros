@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm"
 import { z, ZodError } from "zod"
 import { db } from "../db/client"
+import { addPeople } from "../clients/add-people"
 import {
   ClientError,
   createClient,
@@ -48,6 +49,45 @@ const clientBody = z.object({
   name: text(200),
   domain: text(200),
 })
+
+const personRequest = z.object({
+  name: text(200),
+  company: optText(200),
+  clientId: z
+    .string()
+    .trim()
+    .uuid()
+    .nullish()
+    .transform((value) => value ?? null),
+})
+
+const addPeopleBody = z
+  .object({
+    people: z.array(personRequest).max(50).optional(),
+    names: z.array(text(200)).max(50).optional(),
+    company: optText(200),
+    clientId: z
+      .string()
+      .trim()
+      .uuid()
+      .nullish()
+      .transform((value) => value ?? null),
+    start: z.boolean().optional(),
+  })
+  .transform((body) => ({
+    start: body.start,
+    people: [
+      ...(body.people ?? []),
+      ...(body.names ?? []).map((name) => ({
+        name,
+        company: body.company,
+        clientId: body.clientId,
+      })),
+    ],
+  }))
+  .refine((body) => body.people.length > 0, {
+    message: "Add at least one name",
+  })
 
 const employeeBody = z.object({ name: text(200) })
 
@@ -148,6 +188,18 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
     if (path === "/api/settings/social" && method === "PUT") {
       const body = socialSettingsBody.parse(await req.readBody())
       return ok({ settings: await saveSocialSettings(tenant.id, body) })
+    }
+
+    if (path === "/api/people" && method === "POST") {
+      const body = addPeopleBody.parse(await req.readBody())
+      return ok(
+        await addPeople({
+          tenantId: tenant.id,
+          tenantSlug: tenant.slug,
+          people: body.people,
+          start: body.start,
+        })
+      )
     }
 
     if (path === "/api/clients" && method === "GET")

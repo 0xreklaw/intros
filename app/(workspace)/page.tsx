@@ -29,14 +29,14 @@ export default async function ClientsPage() {
     <>
       <PageHeader
         title="Clients"
-        description="Each client is a company. Open one to see who its people can introduce you to."
+        description="Add a company, or add a person and their company is added with them."
         actions={<AddClientDialog />}
       />
       {clients.length === 0 ? (
         <PageEmptyState
           icon={Building2}
           title="No clients yet"
-          description="Add a company to start mapping its people and connections."
+          description="Add a company, or a person. Their company is added with them."
         >
           <div className="mt-4 flex justify-center">
             <AddClientDialog />

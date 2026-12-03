@@ -13,6 +13,11 @@ const LINKS = [
     match: (path: string) => path === "/" || path.startsWith("/clients"),
   },
   {
+    label: "Agents",
+    href: "/agents",
+    match: (path: string) => path.startsWith("/agents"),
+  },
+  {
     label: "Settings",
     href: "/settings",
     match: (path: string) => path.startsWith("/settings"),

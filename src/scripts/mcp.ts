@@ -4,23 +4,28 @@ import { createIntrosServer } from "../mcp/server"
 
 /**
  * Local MCP server. Cursor starts it from `.cursor/mcp.json`. Speak only JSON
- * on stdout; logs go to stderr, which the host shows as the server log.
+ * on stdout; logs go to stderr. Keep the DB pool open for the whole session:
+ * closing it when a message ends would break the next tool call.
  */
-const handle = serveStdio(() => {
-  const server = createIntrosServer()
-  server.server.onclose = () => {
-    void closeDb()
-  }
-  return server
-})
+const handle = serveStdio(() => createIntrosServer())
 
 let stopping = false
-const shutdown = () => {
+async function shutdown() {
   if (stopping) return
   stopping = true
-  void handle.close().finally(() => closeDb())
+  try {
+    await handle.close()
+  } finally {
+    await closeDb()
+  }
 }
 
-process.stdin.on("end", shutdown)
-process.on("SIGINT", shutdown)
-process.on("SIGTERM", shutdown)
+process.stdin.on("end", () => {
+  void shutdown()
+})
+process.on("SIGINT", () => {
+  void shutdown()
+})
+process.on("SIGTERM", () => {
+  void shutdown()
+})

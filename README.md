@@ -22,6 +22,8 @@ Open the app, add a client (a name and a website), and press **Find connections*
 
 The same product speaks MCP, so Cursor, ChatGPT, Claude, and VS Code can run it. The tools are the app: list clients, import people, read their networks, and search.
 
+**Easiest.** Open **Agents** in the app. Copy the prompt for Cursor, ChatGPT, or Claude, paste it into that agent, and let it finish the setup.
+
 **On this machine.** The repo already has the config. Restart the client once if Intros is not listed.
 
 | Client      | Config                                 |
@@ -30,14 +32,9 @@ The same product speaks MCP, so Cursor, ChatGPT, Claude, and VS Code can run it.
 | Claude Code | [`.mcp.json`](.mcp.json)               |
 | VS Code     | [`.vscode/mcp.json`](.vscode/mcp.json) |
 
-The server is a local process (`npm run mcp`). It reads `.env` and the database. The website does not have to be running.
+The local server is `npm run mcp`. It reads `.env` and the database. The website does not have to be running.
 
-**From a hosted agent** (ChatGPT, or Cursor pointed at a URL). The app serves MCP at `/mcp` while `npm run dev` or the deployed app is up.
-
-- Header, when the client can set one: URL `https://<host>/mcp`, header `Authorization: Bearer <APP_PASSWORD>`.
-- URL only, which is what ChatGPT asks for: `https://<host>/mcp?token=<APP_PASSWORD>`, and choose **No authentication**. The token is the app password. Percent-encode it if it contains `&` or `#`.
-
-ChatGPT: Plugins, then **Add custom MCP server**, then paste that URL. Locally, with no password set, `http://127.0.0.1:3000/mcp` is open. Production stays off until `APP_PASSWORD` is set. `GET /api/health` is still open.
+**From a hosted agent.** The app serves MCP at `/mcp`. Prefer the Agents page prompts. Manually: URL `https://<host>/mcp` with `Authorization: Bearer <APP_PASSWORD>`, or for URL-only clients `https://<host>/mcp?token=<APP_PASSWORD>` with no authentication. Production stays off until `APP_PASSWORD` is set. `GET /api/health` is still open.
 
 Two keys switch the paid features on. Without them the app still runs, but cannot look anyone up or rate anyone.
 
