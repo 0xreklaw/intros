@@ -28,7 +28,7 @@ export interface ProfileLink {
 export interface SocialSettings {
   /** Which networks to import for each employee. */
   platforms: SocialPlatform[]
-  /** Most accounts to read from any one followers or following list. */
+  /** Most accounts to keep from one network. Each network has its own cap. */
   maxPerList: number
   /** Keep only accounts that follow each other (X and Instagram). */
   mutualOnly: boolean

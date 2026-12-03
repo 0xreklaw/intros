@@ -22,7 +22,7 @@ add_people adds specific people and starts the rest on its own: their network is
 
 add_client adds a company by name and website and immediately starts reading who works there and who they know. delete_client removes that company, its employees, and the introductions stored on them. A person who works at a different client is left there. Read list_clients first so you delete the right company. add_employee adds one person to a client and starts that read too. Rating and review follow the read.
 
-Each employee needs handles, not URLs, on the networks turned on in settings. Read them from get_client, then set_employee_accounts. Send all three handles: null clears one. import_network then reads who they follow and who follows them. It spends money (it stops around one dollar) and can take a few minutes. If the result says queued, the worker continues, then rates and reviews. import_network_status reports the import.
+Each employee needs handles, not URLs, on the networks turned on in settings. Read them from get_client, then set_employee_accounts. Send all three handles: null clears one. import_network then reads who they follow and who follows them. It spends money (each network stops around one dollar) and can take a few minutes. If the result says queued, the worker continues, then rates and reviews. import_network_status reports the import.
 
 find_intros reads the current ranking: who would buy what this workspace sells. The offer is search.query in settings. Omit the query to use that offer, which the worker keeps up to date. Pass a query only to narrow it, such as "agencies". That spends money and runs in the background. If queued is true or pending is above zero, the worker is still going. Call again with watch true to check. watch does not start work. score true asks for another pass. Review of the best matches happens on its own and can spend the profile budget from settings.
 
@@ -288,7 +288,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Import network",
       description:
-        "Read who this employee follows and who follows them, on the networks enabled in settings. Spends money and stops at about one dollar. Can take a few minutes. If the result says queued, poll import_network_status.",
+        "Read who this employee follows and who follows them, on every network enabled in settings. Each network is read up to the accounts-per-network setting, and one network stopping does not skip the others. Spends money. Each network stops at about one dollar. Can take a few minutes. If the result says queued, poll import_network_status.",
       inputSchema: z.object({
         clientId: id,
         employeeId: id,
@@ -469,7 +469,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Update settings",
       description:
-        "Replace one settings section. Read get_settings first and send the full section. search.query is what you sell. search.signals are events to notice in a profile, often written with a priority. Changing either rates every client again. search.budgetMicro is the most one review may spend on profiles, in millionths of a dollar (1000000 is one dollar). social.platforms is which networks to read. social.maxPerList is how many accounts to take from one follower list (10 to 2000). social.mutualOnly keeps only accounts that follow each other. countries.blocked always wins. countries.allowed, when non-empty, keeps only those countries and hides people with no place. Codes are two letters, such as US.",
+        "Replace one settings section. Read get_settings first and send the full section. search.query is what you sell. search.signals are events to notice in a profile, often written with a priority. Changing either rates every client again. search.budgetMicro is the most one review may spend on profiles, in millionths of a dollar (1000000 is one dollar). social.platforms is which networks to read. social.maxPerList is how many accounts to keep from each network (10 to 2000). social.mutualOnly keeps only accounts that follow each other. countries.blocked always wins. countries.allowed, when non-empty, keeps only those countries and hides people with no place. Codes are two letters, such as US.",
       inputSchema: z.discriminatedUnion("section", [
         z.object({
           section: z.literal("search"),

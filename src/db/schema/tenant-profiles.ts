@@ -29,7 +29,7 @@ export const tenantProfiles = pgTable("tenant_profiles", {
     .array()
     .notNull()
     .default(["x", "instagram", "linkedin"]),
-  /** Most accounts to read from any one followers or following list. */
+  /** Most accounts to keep from one network. Each network has its own cap. */
   socialMaxPerList: integer("social_max_per_list").notNull().default(200),
   /** Keep only accounts that follow each other (X and Instagram). */
   socialMutualOnly: boolean("social_mutual_only").notNull().default(true),

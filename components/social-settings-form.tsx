@@ -78,7 +78,7 @@ export function SocialSettingsForm({ initial }: { initial: SocialSettings }) {
               </Label>
             ))}
           </div>
-          <FormField id="social-max" label="Accounts to read per list">
+          <FormField id="social-max" label="Accounts per network">
             <Input
               id="social-max"
               type="number"

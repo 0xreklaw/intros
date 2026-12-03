@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, ne } from "drizzle-orm"
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm"
 import { withTenant } from "../db/client"
 import { people, personIdentities, relationshipEdges } from "../db/schema/index"
 import {
@@ -35,15 +35,17 @@ import {
  *   those become "mutual" edges. With mutualOnly off we also keep one-way follows.
  * - LinkedIn only gives followers, so those are always one-way "follower" edges.
  *
- * Each import replaces the employee's earlier edges for that network, so re-running is safe.
+ * Each network is filled up to the account cap on its own. One network failing does not
+ * cancel the others, and a network never keeps more than that cap.
  */
 
 const MUTUAL_STRENGTH = 0.8
 const ONE_WAY_STRENGTH = 0.4
 const LINKEDIN_STRENGTH = 0.35
-/** Hard stop for the cost of one employee import, in micro-USD. */
-const RUN_BUDGET_MICRO = 1_000_000
+/** Hard stop for the cost of one network, in micro-USD. The next network starts fresh. */
+const PLATFORM_BUDGET_MICRO = 1_000_000
 const MAX_PAGES = 30
+const CALL_ATTEMPTS = 3
 const BIO_MAX = 160
 const LOCATION_MAX = 120
 
@@ -296,65 +298,149 @@ interface Run {
   employeeId: string
   maxPerList: number
   costMicro: number
+  /** Spend counted before the network now being read. Each network has its own ceiling. */
+  budgetStart: number
 }
 
 type ListResult = { accounts: Account[]; error: string | null }
 
-/** Read one list page by page until it is long enough or runs out. */
+const overPlatformBudget = (run: Run) =>
+  run.costMicro - run.budgetStart >= PLATFORM_BUDGET_MICRO
+
+const BUDGET_NOTE = "Stopped at the $1.00 limit for this network."
+
+/**
+ * Whether another page is worth reading. The cap is how many accounts this one
+ * network will keep, not a total shared with the other networks.
+ */
+export function shouldReadMore(input: {
+  kept: number
+  limit: number
+  open: boolean
+  pages: number
+  maxPages: number
+}): boolean {
+  if (input.kept >= input.limit) return false
+  if (!input.open) return false
+  return input.pages < input.maxPages
+}
+
+/** The accounts this network keeps, capped, from the follower and following lists read so far. */
+export function selectAccounts<T extends { id: string }>(
+  followers: T[],
+  following: T[],
+  mutualOnly: boolean,
+  limit: number
+): { account: T; type: "mutual" | "follower" | "following" }[] {
+  const followingIds = new Set(following.map((account) => account.id))
+  const followerIds = new Set(followers.map((account) => account.id))
+  const links: { account: T; type: "mutual" | "follower" | "following" }[] = []
+  for (const account of followers) {
+    if (links.length >= limit) break
+    if (followingIds.has(account.id)) links.push({ account, type: "mutual" })
+    else if (!mutualOnly) links.push({ account, type: "follower" })
+  }
+  if (!mutualOnly) {
+    for (const account of following) {
+      if (links.length >= limit) break
+      if (!followerIds.has(account.id))
+        links.push({ account, type: "following" })
+    }
+  }
+  return links
+}
+
+type ListSource = {
+  toolId: string
+  call: (cursor: string | null) => Promise<TregCallResult<unknown>>
+  parse: (body: unknown) => Page
+}
+
+/** One page. A failed call is retried. A cut-off answer is asked for again, and the last good page is kept. */
+async function fetchPage(
+  run: Run,
+  source: ListSource,
+  cursor: string | null,
+  have: number
+): Promise<{ page: Page | null; error: string | null }> {
+  let lastError = "treg call failed"
+  let lastPage: Page | null = null
+  for (let attempt = 0; attempt < CALL_ATTEMPTS; attempt++) {
+    if (attempt > 0 && overPlatformBudget(run)) break
+    const result = await source.call(cursor)
+    run.costMicro += result.costMicro
+    await recordCall({
+      tenantId: run.tenantId,
+      toolId: source.toolId,
+      personId: run.employeeId,
+      result,
+      outcome: result.ok ? "hit" : "error",
+    })
+    if (!result.ok) {
+      lastError = result.error ?? lastError
+      continue
+    }
+    const page = source.parse(result.body)
+    lastPage = page
+    const cutShort =
+      page.total != null &&
+      !page.next &&
+      have + page.accounts.length < page.total &&
+      page.accounts.length >= 40
+    if (!page.retry && !cutShort) return { page, error: null }
+  }
+  if (lastPage) return { page: lastPage, error: null }
+  return { page: null, error: lastError }
+}
+
+/**
+ * Read one list until it holds `limit` accounts. A page that fails after some
+ * accounts were already read keeps those accounts instead of dropping the network.
+ */
 async function readList(
   run: Run,
-  source: {
-    toolId: string
-    call: (cursor: string | null) => Promise<TregCallResult<unknown>>
-    parse: (body: unknown) => Page
-  }
+  source: ListSource,
+  limit: number
 ): Promise<ListResult> {
   const accounts: Account[] = []
   let cursor: string | null = null
+  let failure: string | null = null
   for (let pages = 0; pages < MAX_PAGES; pages++) {
-    if (run.costMicro >= RUN_BUDGET_MICRO)
-      return { accounts, error: "Stopped at the $1.00 limit for one import." }
-
-    let page: Page = { accounts: [], next: null }
-    // A short answer is asked for again, twice at most.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const result = await source.call(cursor)
-      run.costMicro += result.costMicro
-      await recordCall({
-        tenantId: run.tenantId,
-        toolId: source.toolId,
-        personId: run.employeeId,
-        result,
-        outcome: result.ok ? "hit" : "error",
+    if (
+      !shouldReadMore({
+        kept: accounts.length,
+        limit,
+        open: true,
+        pages,
+        maxPages: MAX_PAGES,
       })
-      if (!result.ok)
-        return { accounts, error: result.error ?? "treg call failed" }
-      page = source.parse(result.body)
-      // A full page with no next token, while the network still reports more people,
-      // is a cut-off answer. Asking again usually returns the token. A short last page
-      // is left alone.
-      const collected = accounts.length + page.accounts.length
-      const cutShort =
-        page.total != null &&
-        !page.next &&
-        collected < page.total &&
-        page.accounts.length >= 40
-      if (!page.retry && !cutShort) break
+    )
+      break
+    if (overPlatformBudget(run)) {
+      failure = failure ?? BUDGET_NOTE
+      break
     }
-    accounts.push(...page.accounts)
-    if (!page.next || accounts.length >= run.maxPerList) break
-    cursor = page.next
+    const got = await fetchPage(run, source, cursor, accounts.length)
+    if (!got.page) {
+      failure = got.error
+      break
+    }
+    accounts.push(...got.page.accounts)
+    if (!got.page.next) break
+    cursor = got.page.next
   }
-  return { accounts: accounts.slice(0, run.maxPerList), error: null }
+  const kept = accounts.slice(0, limit)
+  if (!kept.length && failure) return { accounts: [], error: failure }
+  return { accounts: kept, error: null }
 }
 
-function tregList(
+function listSource(
   run: Run,
   toolId: string,
   query: (cursor: string | null) => Record<string, string | undefined>,
   parse: (body: unknown) => Page
-) {
-  return readList(run, {
+): ListSource {
+  return {
     toolId,
     parse,
     call: (cursor) =>
@@ -365,52 +451,124 @@ function tregList(
         feature: "social-import",
         maxCostUsd: 0.05,
       }),
-  })
+  }
 }
 
-/** Followers and following from X or Instagram, as links to keep. */
+function directionSource(
+  run: Run,
+  platform: "x" | "instagram",
+  handle: string,
+  which: "followers" | "following"
+): ListSource {
+  return platform === "x"
+    ? listSource(
+        run,
+        `tikhub.x.twitter-web-fetch-user-${which === "followers" ? "followers" : "followings"}`,
+        (cursor) => ({ screen_name: handle, cursor: cursor ?? undefined }),
+        parseX
+      )
+    : listSource(
+        run,
+        `tikhub.x.instagram-v2-fetch-user-${which}`,
+        (cursor) => ({
+          username: handle,
+          pagination_token: cursor ?? undefined,
+        }),
+        parseInstagram
+      )
+}
+
+const strengthOf = (type: "mutual" | "follower" | "following") =>
+  type === "mutual" ? MUTUAL_STRENGTH : ONE_WAY_STRENGTH
+
+/**
+ * Followers and following from X or Instagram. Pages keep coming until this
+ * network has its own cap of accounts, or a list ends. One side failing keeps
+ * whatever the other side already provided.
+ */
 async function readTwoWay(
   run: Run,
   platform: "x" | "instagram",
   handle: string,
   mutualOnly: boolean
 ): Promise<{ links: Link[]; error: string | null }> {
-  const read = (which: "followers" | "following") =>
-    platform === "x"
-      ? tregList(
-          run,
-          `tikhub.x.twitter-web-fetch-user-${which === "followers" ? "followers" : "followings"}`,
-          (cursor) => ({ screen_name: handle, cursor: cursor ?? undefined }),
-          parseX
-        )
-      : tregList(
-          run,
-          `tikhub.x.instagram-v2-fetch-user-${which}`,
-          (cursor) => ({
-            username: handle,
-            pagination_token: cursor ?? undefined,
-          }),
-          parseInstagram
-        )
+  const followers: Account[] = []
+  const following: Account[] = []
+  let followerCursor: string | null = null
+  let followingCursor: string | null = null
+  let followerOpen = true
+  let followingOpen = true
+  let failure: string | null = null
 
-  const followers = await read("followers")
-  if (followers.error) return { links: [], error: followers.error }
-  const following = await read("following")
-  if (following.error) return { links: [], error: following.error }
+  for (let pages = 0; pages < MAX_PAGES; pages++) {
+    const kept = selectAccounts(
+      followers,
+      following,
+      mutualOnly,
+      run.maxPerList
+    )
+    if (
+      !shouldReadMore({
+        kept: kept.length,
+        limit: run.maxPerList,
+        open: followerOpen || followingOpen,
+        pages,
+        maxPages: MAX_PAGES,
+      })
+    )
+      break
+    if (
+      mutualOnly &&
+      ((!followerOpen && !followers.length) ||
+        (!followingOpen && !following.length))
+    )
+      break
+    if (overPlatformBudget(run)) {
+      failure = failure ?? BUDGET_NOTE
+      break
+    }
 
-  const followingIds = new Set(following.accounts.map((a) => a.id))
-  const followerIds = new Set(followers.accounts.map((a) => a.id))
-  const links: Link[] = []
-  for (const account of followers.accounts) {
-    if (followingIds.has(account.id))
-      links.push({ account, type: "mutual", strength: MUTUAL_STRENGTH })
-    else if (!mutualOnly)
-      links.push({ account, type: "follower", strength: ONE_WAY_STRENGTH })
+    if (followerOpen) {
+      const got = await fetchPage(
+        run,
+        directionSource(run, platform, handle, "followers"),
+        followerCursor,
+        followers.length
+      )
+      if (!got.page) {
+        failure = got.error
+        followerOpen = false
+      } else {
+        followers.push(...got.page.accounts)
+        followerCursor = got.page.next
+        followerOpen = Boolean(got.page.next)
+      }
+    }
+    if (followingOpen && !overPlatformBudget(run)) {
+      const got = await fetchPage(
+        run,
+        directionSource(run, platform, handle, "following"),
+        followingCursor,
+        following.length
+      )
+      if (!got.page) {
+        failure = got.error
+        followingOpen = false
+      } else {
+        following.push(...got.page.accounts)
+        followingCursor = got.page.next
+        followingOpen = Boolean(got.page.next)
+      }
+    }
   }
-  if (!mutualOnly)
-    for (const account of following.accounts)
-      if (!followerIds.has(account.id))
-        links.push({ account, type: "following", strength: ONE_WAY_STRENGTH })
+
+  const links = selectAccounts(
+    followers,
+    following,
+    mutualOnly,
+    run.maxPerList
+  ).map((link) => ({ ...link, strength: strengthOf(link.type) }))
+  if (!links.length && failure) return { links: [], error: failure }
   return { links, error: null }
 }
 
@@ -418,11 +576,15 @@ async function readLinkedin(
   run: Run,
   profileUrl: string
 ): Promise<{ links: Link[]; error: string | null }> {
-  const followers = await tregList(
+  const followers = await readList(
     run,
-    "harvestapi.linkedin.profile.search",
-    (cursor) => ({ followerOf: profileUrl, page: cursor ?? "1" }),
-    parseLinkedin
+    listSource(
+      run,
+      "harvestapi.linkedin.profile.search",
+      (cursor) => ({ followerOf: profileUrl, page: cursor ?? "1" }),
+      parseLinkedin
+    ),
+    run.maxPerList
   )
   if (followers.error) return { links: [], error: followers.error }
   return {
@@ -471,7 +633,7 @@ async function enrichInstagramContacts(
 
   let next = 0
   const worker = async () => {
-    while (next < todo.length && run.costMicro < RUN_BUDGET_MICRO) {
+    while (next < todo.length && !overPlatformBudget(run)) {
       const link = todo[next++]!
       const opened = await fetchInstagramProfile({
         tenantId: run.tenantId,
@@ -503,7 +665,8 @@ async function saveLinks(
   employeeId: string,
   platform: SocialPlatform,
   ownHandle: string,
-  links: Link[]
+  links: Link[],
+  limit: number
 ): Promise<number> {
   return withTenant(tenantId, async (db) => {
     if (platform !== "linkedin")
@@ -558,6 +721,17 @@ async function saveLinks(
         })
       saved++
     }
+    await db.execute(sql`
+      delete from relationship_edges
+      where id in (
+        select id from relationship_edges
+        where tenant_id = ${tenantId}::uuid
+          and owner_person_id = ${employeeId}::uuid
+          and platform = ${platform}
+        order by updated_at desc, id desc
+        offset ${limit}
+      )
+    `)
     return saved
   })
 }
@@ -606,6 +780,7 @@ export async function importEmployeeNetwork(params: {
     employeeId: params.employeeId,
     maxPerList: settings.maxPerList,
     costMicro: 0,
+    budgetStart: 0,
   }
 
   // Only a name is needed to add someone: find the accounts we are missing first.
@@ -642,6 +817,7 @@ export async function importEmployeeNetwork(params: {
       continue
     }
 
+    run.budgetStart = run.costMicro
     const read =
       platform === "linkedin"
         ? await readLinkedin(run, profileUrl("linkedin", account))
@@ -665,7 +841,8 @@ export async function importEmployeeNetwork(params: {
       params.employeeId,
       platform,
       account,
-      links
+      links,
+      run.maxPerList
     )
     platforms.push({
       platform,
