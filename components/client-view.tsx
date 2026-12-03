@@ -18,12 +18,6 @@ type Tab = "company" | "top"
 /** How many of the top results "Get more detail" fetches at once. */
 const ENRICH_TOP = 25
 
-interface EnrichPlan {
-  ids: string[]
-  people: number
-  costMicro: number
-}
-
 export function ClientView({
   detail,
   initial,
@@ -42,7 +36,6 @@ export function ClientView({
   const [loading, setLoading] = useState(false)
   /** What a running search is doing now. */
   const [progress, setProgress] = useState<string | null>(null)
-  const [plan, setPlan] = useState<EnrichPlan | null>(null)
   const [enriching, setEnriching] = useState(false)
   const [notice, setNotice] = useState<{
     tone: "info" | "error" | "success"
@@ -220,7 +213,6 @@ export function ClientView({
     // The answer to a search is the Top picks table, so show it.
     setTab("top")
     setNotice(null)
-    setPlan(null)
     void run(input.trim() || null)
   }
 
@@ -228,36 +220,21 @@ export function ClientView({
     setTab("top")
     setInput("")
     setNotice(null)
-    setPlan(null)
     void run(null)
   }
 
-  /** Ask what fetching more detail would cost before spending anything. */
-  async function planEnrich(ids: string[]) {
+  async function fetchProfiles(ids: string[]) {
+    setEnriching(true)
     setNotice(null)
     try {
-      const summary = await api.enrich(client.id, ids, true)
+      const summary = await api.enrich(client.id, ids, false)
       if (summary.people === 0) {
-        setPlan(null)
         setNotice({
           tone: "info",
           text: "Nothing to fetch. These people have no LinkedIn profile on file, or their profile is already fetched.",
         })
         return
       }
-      setPlan({ ids, people: summary.people, costMicro: summary.costMicro })
-    } catch (err) {
-      setNotice({ tone: "error", text: (err as Error).message })
-    }
-  }
-
-  async function confirmEnrich() {
-    if (!plan) return
-    setEnriching(true)
-    setNotice(null)
-    try {
-      const summary = await api.enrich(client.id, plan.ids, false)
-      setPlan(null)
       await run(custom)
       setNotice({
         tone: summary.errors.length ? "error" : "success",
@@ -349,7 +326,7 @@ export function ClientView({
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() => planEnrich(topIds)}
+                      onClick={() => void fetchProfiles(topIds)}
                     >
                       Get more detail on {topIds.length}
                     </Button>
@@ -452,28 +429,8 @@ export function ClientView({
                 .
               </Notice>
             ) : null}
-            {plan ? (
-              <Notice tone="info">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Fetch {plan.people} LinkedIn{" "}
-                    {plan.people === 1 ? "profile" : "profiles"} for about{" "}
-                    {usd(plan.costMicro)}? Their scores update afterwards.
-                  </span>
-                  <span className="flex gap-2">
-                    <Button onClick={confirmEnrich} disabled={enriching}>
-                      {enriching ? "Fetching…" : "Fetch"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => setPlan(null)}
-                      disabled={enriching}
-                    >
-                      Cancel
-                    </Button>
-                  </span>
-                </div>
-              </Notice>
+            {enriching ? (
+              <Notice tone="info">Fetching LinkedIn profiles…</Notice>
             ) : null}
           </SearchComposer>
         ) : null}
