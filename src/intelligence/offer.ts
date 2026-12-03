@@ -4,11 +4,17 @@
  * and a repeat view reads the saved rows.
  */
 
-export function scoredQuery(offer: string, focus: string | null): string {
-  const base = offer.trim()
+export function scoredQuery(
+  offer: string,
+  signals: string | null,
+  focus: string | null
+): string {
+  const parts = [offer.trim()]
+  const watch = signals?.trim()
+  if (watch) parts.push(`Signals to watch for:\n${watch}`)
   const extra = focus?.trim()
-  if (!extra) return base
-  return `${base}\n\nFocus on: ${extra}`
+  if (extra) parts.push(`Focus on: ${extra}`)
+  return parts.filter(Boolean).join("\n\n")
 }
 
 /** Short words for the screen and for agents. Never the whole offer. */

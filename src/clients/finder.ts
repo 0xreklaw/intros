@@ -18,7 +18,7 @@ import {
   scoreAndSave,
   type Judged,
 } from "./scoring"
-import { getCountrySettings, getDefaultQuery } from "./settings"
+import { getCountrySettings, getSearchSettings } from "./settings"
 import type { AgentActivity, ReferralView, SearchResponse } from "./types"
 
 /**
@@ -84,7 +84,8 @@ async function search(params: FindParams): Promise<SearchResponse> {
   // A typed search narrows the offer. Scores are kept against the combination, so
   // editing what you sell rates everyone again and a repeat view only reads.
   const focus = params.query?.trim() || null
-  const scoredAs = scoredQuery(await getDefaultQuery(tenantId), focus)
+  const search = await getSearchSettings(tenantId)
+  const scoredAs = scoredQuery(search.query, search.signals, focus)
   const qHash = queryHash(scoredAs)
   const available = llmConfigured()
 

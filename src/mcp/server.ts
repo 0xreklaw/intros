@@ -28,7 +28,7 @@ find_intros reads the current ranking: who would buy what this workspace sells. 
 
 enrich_people fills in a connection from find_intros: profile, email, phone and socials, and returns why they match plus how to reach them. It spends money. Set dryRun true only to preview the cost. get_person reads the same person, including that reason and those contacts.
 
-get_settings and update_settings cover the offer, the profile budget, which countries to keep, and which networks to read. They apply to the whole workspace. search.query is what you sell, and changing it rates every client again. Read settings before you update them, and send the full value: an update replaces that section.`
+get_settings and update_settings cover the offer, the signals to watch for, the profile budget, which countries to keep, and which networks to read. They apply to the whole workspace. search.query is what you sell. search.signals are events to notice in a profile, often with a priority. Changing either rates every client again. A signal is only seen when it is already written on the person. Read settings before you update them, and send the full value: an update replaces that section.`
 
 const id = z.uuid()
 
@@ -397,7 +397,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Get settings",
       description:
-        "Workspace settings: what you sell and the profile budget, which networks to read, and which countries to keep or hide.",
+        "Workspace settings: what you sell, which events to watch for, the profile budget, which networks to read, and which countries to keep or hide.",
       annotations: readOnly,
     },
     async () => {
@@ -430,11 +430,17 @@ export function createIntrosServer(): McpServer {
     {
       title: "Update settings",
       description:
-        "Replace one settings section. Read get_settings first and send the full section. search.query is what you sell. Changing it rates every client again. search.budgetMicro is the most one review may spend on profiles, in millionths of a dollar (1000000 is one dollar). social.platforms is which networks to read. social.maxPerList is how many accounts to take from one follower list (10 to 2000). social.mutualOnly keeps only accounts that follow each other. countries.blocked always wins. countries.allowed, when non-empty, keeps only those countries and hides people with no place. Codes are two letters, such as US.",
+        "Replace one settings section. Read get_settings first and send the full section. search.query is what you sell. search.signals are events to notice in a profile, often written with a priority. Changing either rates every client again. search.budgetMicro is the most one review may spend on profiles, in millionths of a dollar (1000000 is one dollar). social.platforms is which networks to read. social.maxPerList is how many accounts to take from one follower list (10 to 2000). social.mutualOnly keeps only accounts that follow each other. countries.blocked always wins. countries.allowed, when non-empty, keeps only those countries and hides people with no place. Codes are two letters, such as US.",
       inputSchema: z.discriminatedUnion("section", [
         z.object({
           section: z.literal("search"),
           query: z.string().trim().min(1).max(MAX_OFFER_CHARS),
+          signals: z
+            .string()
+            .trim()
+            .max(MAX_OFFER_CHARS)
+            .optional()
+            .default(""),
           budgetMicro: z.number().int().min(0).max(MAX_SEARCH_BUDGET_MICRO),
         }),
         z.object({
@@ -457,6 +463,7 @@ export function createIntrosServer(): McpServer {
       if (input.section === "search") {
         return run("PUT", "/api/settings/search", {
           query: input.query,
+          signals: input.signals,
           budgetMicro: input.budgetMicro,
         })
       }

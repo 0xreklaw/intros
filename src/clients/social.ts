@@ -15,6 +15,7 @@ import {
   upsertPerson,
 } from "./service"
 import { list, rec, text } from "./parse"
+import { xProfileBio } from "./x-bio"
 import { findAccounts } from "./find-accounts"
 import { fetchInstagramProfile, profileSummary } from "./instagram-profile"
 import { getSocialSettings } from "./settings"
@@ -214,7 +215,7 @@ function parseX(body: unknown): Page {
         handle: handle.toLowerCase(),
         name: text(u.name) ?? handle,
         title: null,
-        bio: text(u.description)?.slice(0, BIO_MAX) ?? null,
+        bio: xProfileBio(u),
         location: text(u.location)?.slice(0, LOCATION_MAX) ?? null,
         url: `https://x.com/${handle}`,
       },

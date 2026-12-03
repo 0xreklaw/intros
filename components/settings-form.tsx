@@ -18,6 +18,7 @@ import {
 export function SettingsForm({ initial }: { initial: SearchSettings }) {
   const router = useRouter()
   const [query, setQuery] = useState(initial.query)
+  const [signals, setSignals] = useState(initial.signals)
   const [budget, setBudget] = useState(String(initial.budgetMicro / 1_000_000))
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{
@@ -44,7 +45,11 @@ export function SettingsForm({ initial }: { initial: SearchSettings }) {
     setSaving(true)
     setNotice(null)
     try {
-      await api.saveSearchSettings({ query: query.trim(), budgetMicro })
+      await api.saveSearchSettings({
+        query: query.trim(),
+        signals: signals.trim(),
+        budgetMicro,
+      })
       setNotice({
         tone: "success",
         text: "Saved.",
@@ -80,6 +85,21 @@ export function SettingsForm({ initial }: { initial: SearchSettings }) {
                 "Payments\tCheckout for online businesses\tSomeone who just started a company"
               }
               className="field-sizing-fixed min-h-80 font-mono text-[12px] leading-5"
+            />
+          </FormField>
+          <FormField
+            id="search-signals"
+            label="Signals"
+            hint="Events to notice in someone's profile. A higher number counts more. This does not watch posts, websites, or registries."
+          >
+            <Textarea
+              id="search-signals"
+              rows={12}
+              maxLength={MAX_OFFER_CHARS}
+              value={signals}
+              onChange={(e) => setSignals(e.target.value)}
+              placeholder="Serial entrepreneur starting another business    10/10    LinkedIn"
+              className="field-sizing-fixed min-h-56 font-mono text-[12px] leading-5"
             />
           </FormField>
           <FormField id="search-budget" label="Profile budget per search (USD)">

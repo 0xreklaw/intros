@@ -142,14 +142,16 @@ const unfence = (content: string) =>
 /* ------------------------------------------------------------------ */
 
 const INTERPRET_PROMPT = `You decide who a company should ask for introductions to, based on what that company sells.
-The user message is their offer: one product, a catalog, or a short note. It may end with a line starting "Focus on:" that narrows the buyers. A short note that only describes people ("founders in marketing") is still valid: treat it as the buyer, with no product list.
+The user message is their offer: one product, a catalog, or a short note. It may include a section "Signals to watch for:" listing events they care about, often with a priority such as 10/10. It may end with a line starting "Focus on:" that narrows the buyers. A short note that only describes people ("founders in marketing") is still valid: treat it as the buyer, with no product list.
+
+Put the highest-priority signals first in plus, shortened to the event itself. A signal counts only when a person's own facts show it. A source named next to a signal (a website, a registry, a launch site, a community) describes where that event might appear. It is not a feed we read. Keep the event, drop the source.
 
 Infer the buyer from the situation, not from keywords. Someone who just started a business needs payments even if they never say "payments". A marketplace or creator platform needs payouts. An agency or other B2B service needs invoicing. A high-ticket seller needs customer financing. A company spending to acquire customers needs ads. A brand that works with creators needs performance-based marketing. Read every product for the situation that creates the need.
 
 A person who clearly needs any one product is a match. Do not require them to need every product.
 mustHave lists only what is true of every buyer worth an introduction. For a broad catalog that is often just that they have, or are starting, something they could buy for. Leave it empty if nothing is universal.
 plus lists situations that make the need sharper or more urgent.
-rulesOut lists people who could not buy: no venture of their own, no say in a purchase, or a business the offer cannot serve.
+rulesOut lists people who could not buy: no venture of their own, no say in a purchase, a business the offer cannot serve, or a company that already builds or sells the same kind of product. A competitor is not a buyer. A payments, banking, card, or checkout company does not buy payments. Someone who merely works in that category is ruled out too.
 products lists each distinct thing being sold. For each, name who buys it and up to four situations that reveal the need. Merge products that share a buyer.
 summary is one sentence naming the buyers, not the features.
 offer is one sentence on what is being sold. Leave it empty when the message is only a description of people.
@@ -189,9 +191,11 @@ const ATTEMPTS = 2
 
 const SCORE_PROMPT = `You help a company find people worth asking for an introduction, because those people may buy what the company sells.
 You get the offer, a brief that says who needs each part of it, and a numbered list of people. Rate how likely each person is to need or buy something in the offer, from 0 to 100, using only the facts given. Infer the need from their situation. 100 means a clear, current reason they would buy. 50 means a plausible situation. 0 means they clearly would not.
-A strong match needs only one product. Do not mark someone down because the facts never name the product. Do mark them down when their role or business cannot use it. Follow the brief, including who it rules out and what to do when the facts do not say.
-Say how sure you are: "high" when the facts settle it, "low" when a missing fact could move the score (a thin bio, no company, an unclear role).
-Write each reason as one plain sentence of at most 20 words. Name the situation and, when the score is above 40, the product it points to.
+A current role, a current offer, or a line starting "What they do now" outweighs an older role. A past job is a weak sign of what they need now. When someone has more than one current venture, use the one that matches the strongest signal in the brief and name that venture. Being a founder, having a website, or working at a company is not a strong match when the facts do not say what they sell or are starting: stay at 40 or below.
+A strong match needs only one product. Do not mark someone down because the facts never name the product. Do mark them down when their role or business cannot use it. When the brief lists signals, a fact that shows a high-priority one raises the score. Do not award a signal the facts do not show. Follow the brief, including who it rules out and what to do when the facts do not say.
+If their current company already builds or sells the same kind of product, they are a competitor or already have it. Score them 15 or below and say what their company does. Use what a named company is known for. A bank, a card issuer, a checkout company, or another payments company does not need payments, cards, or payouts sold to it. Working at a fintech, running an app, or being a founder is not itself a reason to buy.
+Say how sure you are: "high" when the facts settle what they do now, "low" when a missing fact could move the score (a thin bio, a link you have not read, no company, an unclear role).
+Write each reason as one plain sentence of at most 25 words. Above 40, include the product's name exactly as written in the brief and the current venture (the site or company), not only that they are a founder. Below that, say what is missing.
 Reply with JSON only, one entry per person: {"results":[{"id":1,"score":80,"confidence":"high","reason":"..."}]}`
 
 export function buildMessages(
@@ -200,11 +204,24 @@ export function buildMessages(
   cards: string[]
 ): ChatMessage[] {
   const people = cards.map((card, i) => `${i + 1}.\n${card}`).join("\n\n")
+  const names = (brief.products ?? [])
+    .map((product) => product.name)
+    .filter(Boolean)
+  const named = names.length
+    ? `A score above 40 must use one of these product names in the reason: ${names.join(", ")}.`
+    : ""
   return [
     { role: "system", content: SCORE_PROMPT },
     {
       role: "user",
-      content: `Search: ${query}\n\nBrief:\n${briefText(brief)}\n\nPeople:\n\n${people}`,
+      content: [
+        `Search: ${query}`,
+        `Brief:\n${briefText(brief)}`,
+        named,
+        `People:\n\n${people}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     },
   ]
 }
@@ -448,8 +465,42 @@ export async function countriesOf(
 /* ------------------------------------------------------------------ */
 
 const PROFILE_PROMPT = `You write a short briefing about one person for someone deciding whether to ask for an introduction to them.
-Use only the facts given. Write 3 to 5 plain sentences of prose: who they are, what they do and have done, and anything that stands out. Do not praise, do not guess, and do not repeat the facts as a list. If the facts are thin, say what is missing.
+Use only the facts given. Write 3 to 5 plain sentences of prose. Lead with what they do now. A line that starts "What they do now, from their website" is what their site says and outweighs an older role or a short bio. If a website was read, say what it offers. Do not praise, do not guess the business from a job title, and do not repeat the facts as a list. If the facts are thin, say what is missing, including a link that was not opened.
 Reply with JSON only: {"brief":"..."}`
+
+const REJECT_PROMPT = `You remove bad introduction suggestions. The brief is what the user sells. A person is a bad suggestion when their current company already builds or sells that kind of product, or clearly competes with it. Use what you know about a named company. A handle such as @slashapp names the company. A payments, banking, card-issuing, or checkout company is not a buyer of payments or cards.
+You get people who were scored as possible buyers. For each one who is a competitor or already has the product, return a score from 0 to 15 and a reason that names the company and what it sells. Omit anyone who still looks like a real buyer.
+Reply with JSON only: {"results":[{"id":1,"score":10,"confidence":"high","reason":"..."}]}`
+
+/**
+ * Drop people whose company already sells what the user sells. One call, on the people
+ * about to be shown. Anyone left out of the reply stays a possible buyer.
+ */
+export async function rejectCompetitors(params: {
+  query: string
+  brief: SearchBrief
+  cards: string[]
+  complete?: Complete
+}): Promise<(CardScore | null)[]> {
+  if (!params.cards.length) return []
+  const complete = params.complete ?? completeWith(briefModel())
+  const scored = parseScores(
+    await complete([
+      { role: "system", content: REJECT_PROMPT },
+      {
+        role: "user",
+        content: `Search: ${params.query}\n\nBrief:\n${briefText(params.brief)}\n\nPeople:\n\n${params.cards
+          .map((card, i) => `${i + 1}.\n${card}`)
+          .join("\n\n")}`,
+      },
+    ]),
+    params.cards.length
+  )
+  return params.cards.map((_, i) => {
+    const row = scored.get(i)
+    return row && row.score <= 15 ? row : null
+  })
+}
 
 /** A written profile of one person from their facts. Throws if the model returns nothing usable. */
 export async function writeBrief(

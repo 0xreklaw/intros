@@ -6,6 +6,7 @@ import {
   interpretQuery,
   pickAccount,
   parseScores,
+  rejectCompetitors,
   scoreCards,
   type Complete,
 } from "./llm"
@@ -137,6 +138,27 @@ test("one failed batch keeps the batches that worked", async () => {
     cards: ["Name: good", "Name: bad"],
     complete,
     batchSize: 1,
+  })
+  assert.equal(out[0]?.score, 10)
+  assert.equal(out[1], null)
+})
+
+test("a competitor is removed and a real buyer is left alone", async () => {
+  const out = await rejectCompetitors({
+    query: "payments",
+    brief,
+    cards: ["CEO @slashapp", "Owner of a bakery"],
+    complete: async () =>
+      JSON.stringify({
+        results: [
+          {
+            id: 1,
+            score: 10,
+            confidence: "high",
+            reason: "Slash issues cards and business banking.",
+          },
+        ],
+      }),
   })
   assert.equal(out[0]?.score, 10)
   assert.equal(out[1], null)

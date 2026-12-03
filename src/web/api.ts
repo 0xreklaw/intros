@@ -110,6 +110,7 @@ const socialSettingsBody = z.object({
 
 const searchSettingsBody = z.object({
   query: text(MAX_OFFER_CHARS),
+  signals: z.string().trim().max(MAX_OFFER_CHARS).optional().default(""),
   budgetMicro: z.number().int().min(0).max(MAX_SEARCH_BUDGET_MICRO),
 })
 

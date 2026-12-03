@@ -19,6 +19,11 @@ export const tenantProfiles = pgTable("tenant_profiles", {
   defaultQuery: text("default_query")
     .notNull()
     .default("Founders, CEOs and business owners"),
+  /**
+   * Events to watch for while rating, in the user's words, often with a priority.
+   * Only facts already on the person can show one. Empty means the offer stands alone.
+   */
+  searchSignals: text("search_signals").notNull().default(""),
   /** Social networks to import for each employee: x, instagram, linkedin. */
   socialPlatforms: text("social_platforms")
     .array()

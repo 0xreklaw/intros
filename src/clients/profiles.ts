@@ -22,6 +22,16 @@ function storedProfile(metadata: Record<string, unknown> | null) {
   }
 }
 
+/** Pages already opened from a link on this person. */
+function storedSites(metadata: Record<string, unknown> | null) {
+  return list(metadata?.pages).flatMap((p) => {
+    const body = text(p.text)
+    const url = text(p.finalUrl) ?? text(p.url)
+    if (!body || !url) return []
+    return [{ url, title: text(p.title), text: body }]
+  })
+}
+
 /** Every fact we hold about a person, from their row, their company and any fetched profile. */
 export function prospectFacts(row: {
   name: string | null
@@ -43,6 +53,7 @@ export function prospectFacts(row: {
     about: stored.about ?? row.summary,
     experience: stored.experience,
     skills: stored.skills,
+    sites: storedSites(row.metadata),
   }
 }
 

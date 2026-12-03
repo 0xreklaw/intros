@@ -19,6 +19,11 @@ export interface ProspectFacts {
     period?: string | null
   }[]
   skills: string[]
+  /**
+   * Pages we opened from a link on this person. The text is what the page said, so it is
+   * newer and more specific than a bio that only linked to it.
+   */
+  sites?: { url: string; title: string | null; text: string }[]
 }
 
 const clean = (v: string | null | undefined) => v?.trim() || null
@@ -28,23 +33,50 @@ const jobLine = (e: ProspectFacts["experience"][number]) => {
   return e.period ? `${role} (${e.period})` : role
 }
 
+/**
+ * A role still going on, or the first one when the dates do not say otherwise.
+ * An ended year is earlier: it is a weaker sign of what they need now.
+ */
+export function experienceStanding(
+  period: string | null | undefined,
+  index: number
+): "Current" | "Earlier" {
+  const p = period?.toLowerCase() ?? ""
+  if (/present|current|\bnow\b/.test(p)) return "Current"
+  const years = [...p.matchAll(/\b(?:19|20)\d{2}\b/g)].map((m) => Number(m[0]))
+  const ended = years.length >= 2 ? years[years.length - 1]! : null
+  if (ended !== null && ended < new Date().getFullYear()) return "Earlier"
+  return index === 0 ? "Current" : "Earlier"
+}
+
 /** Every fact as labelled lines. This is what the LLM reads, and what the cache keys on. */
 export function factsText(f: ProspectFacts): string {
-  const lines = [
-    ["Name", f.name],
-    ["Title", f.title],
-    ["Company", f.company],
-    ["Industry", f.industry],
-    ["Location", f.location],
-    ["Headline", f.headline],
-    ["About", f.about],
-  ].flatMap(([label, value]) => {
+  const line = (label: string, value: string | null | undefined) => {
     const v = clean(value)
     return v ? [`${label}: ${v}`] : []
-  })
-  if (f.experience.length)
-    lines.push(`Experience: ${f.experience.map(jobLine).join("; ")}`)
-  if (f.skills.length) lines.push(`Skills: ${f.skills.join(", ")}`)
+  }
+  const current = f.experience.filter(
+    (e, i) => experienceStanding(e.period, i) === "Current"
+  )
+  const earlier = f.experience.filter(
+    (e, i) => experienceStanding(e.period, i) === "Earlier"
+  )
+  const lines = [
+    ...line("Name", f.name),
+    ...line("Location", f.location),
+    ...(f.sites ?? []).map((site) => {
+      const name = site.title ? `${site.title} (${site.url})` : site.url
+      return `What they do now, from their website: ${name}: ${site.text.slice(0, 700)}`
+    }),
+    ...(current.length ? [`Current: ${current.map(jobLine).join("; ")}`] : []),
+    ...line("Title", f.title),
+    ...line("Company", f.company),
+    ...line("Industry", f.industry),
+    ...line("Headline", f.headline),
+    ...line("About", f.about),
+    ...(earlier.length ? [`Earlier: ${earlier.map(jobLine).join("; ")}`] : []),
+    ...(f.skills.length ? [`Skills: ${f.skills.join(", ")}`] : []),
+  ]
   return lines.join("\n")
 }
 
@@ -56,7 +88,8 @@ export function hasFacts(f: ProspectFacts): boolean {
     clean(f.about) ||
     clean(f.headline) ||
     f.experience.length ||
-    f.skills.length
+    f.skills.length ||
+    (f.sites?.length ?? 0) > 0
   )
 }
 

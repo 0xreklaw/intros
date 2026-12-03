@@ -11,11 +11,11 @@ import {
 import { factsBrief, factsText, hasFacts } from "../intelligence/brief"
 import { queryHash, sha1 } from "../intelligence/context"
 import { llmConfigured, writeBrief } from "../intelligence/llm"
-import { reachReady, storedContacts } from "./contacts"
-import { text } from "./parse"
+import { storedContacts } from "./contacts"
+import { rec, text } from "./parse"
 import { profileLinks, prospectFacts } from "./profiles"
 import { ClientError, assertClient } from "./service"
-import { getDefaultQuery } from "./settings"
+import { getScoredOffer } from "./settings"
 import {
   SOCIAL_PLATFORMS,
   type EnrichSummary,
@@ -39,7 +39,7 @@ export async function reachFor(
   personIds: string[]
 ): Promise<EnrichSummary["reached"]> {
   if (!personIds.length) return []
-  const hash = queryHash(await getDefaultQuery(tenantId))
+  const hash = queryHash(await getScoredOffer(tenantId))
   return withTenant(tenantId, async (db) => {
     const rows = await db
       .select({
@@ -234,11 +234,15 @@ export async function getProspectProfile(params: {
       period: e.period ?? null,
     })),
     skills: facts.skills,
+    sites: (facts.sites ?? []).map((site) => ({
+      url: site.url,
+      title: site.title,
+    })),
     enrichedAt: text(row.metadata?.enrichedAt),
     profiles: profileLinks(identities),
     emails: reach?.emails ?? [],
     phones: reach?.phones ?? [],
-    reachReady: reachReady(row.metadata),
+    reachReady: Boolean(rec(row.metadata?.contacts)?.lookedUp),
     reason: reach?.reason ?? null,
     fit: reach?.fit ?? null,
     brief: brief ?? { text: factsBrief(facts), source: "facts" },

@@ -3,14 +3,18 @@ import { test } from "node:test"
 import { scoredQuery, searchLabel } from "./offer"
 import { briefText, parseBrief } from "./search-brief"
 
-test("a focus is added under the offer and the offer alone is unchanged", () => {
+test("signals and a focus are added under the offer, and neither is required", () => {
   assert.equal(
-    scoredQuery("Payments for new businesses", null),
+    scoredQuery("Payments for new businesses", null, null),
     "Payments for new businesses"
   )
   assert.equal(
-    scoredQuery("Payments for new businesses", " agencies "),
-    "Payments for new businesses\n\nFocus on: agencies"
+    scoredQuery(
+      "Payments for new businesses",
+      " New founder  10/10 ",
+      " agencies "
+    ),
+    "Payments for new businesses\n\nSignals to watch for:\nNew founder  10/10\n\nFocus on: agencies"
   )
 })
 

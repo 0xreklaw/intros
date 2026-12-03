@@ -4,6 +4,7 @@ import { queryHash } from "../intelligence/context"
 import { queueDefaultScores } from "../jobs/rescore"
 import { isCountryCode, type CountrySettings } from "./countries"
 import { tenantProfiles } from "../db/schema/index"
+import { scoredQuery } from "../intelligence/offer"
 import {
   SOCIAL_PLATFORMS,
   type SearchSettings,
@@ -54,12 +55,23 @@ export async function getDefaultQuery(tenantId: string): Promise<string> {
   return (await readRow(tenantId))?.defaultQuery ?? DEFAULT_QUERY
 }
 
+/** The offer plus the signals, which is what a default rating is scored against. */
+export async function getScoredOffer(tenantId: string): Promise<string> {
+  const row = await readRow(tenantId)
+  return scoredQuery(
+    row?.defaultQuery ?? DEFAULT_QUERY,
+    row?.searchSignals ?? "",
+    null
+  )
+}
+
 export async function getSearchSettings(
   tenantId: string
 ): Promise<SearchSettings> {
   const row = await readRow(tenantId)
   return {
     query: row?.defaultQuery ?? DEFAULT_QUERY,
+    signals: row?.searchSignals ?? "",
     budgetMicro: row?.searchBudgetMicro ?? DEFAULT_BUDGET_MICRO,
   }
 }
@@ -68,16 +80,19 @@ export async function saveSearchSettings(
   tenantId: string,
   input: SearchSettings
 ): Promise<SearchSettings> {
-  const previous = await getDefaultQuery(tenantId)
+  const previous = await getScoredOffer(tenantId)
   const offer = input.query.trim()
+  const signals = input.signals.trim()
   await save(tenantId, {
     defaultQuery: offer,
+    searchSignals: signals,
     searchBudgetMicro: input.budgetMicro,
   })
-  // A new offer is a new search. Clients with a network are rated again in the background.
-  if (queryHash(previous) !== queryHash(offer))
+  // A new offer or a new signal list is a new search. Clients are rated again.
+  const next = scoredQuery(offer, signals, null)
+  if (queryHash(previous) !== queryHash(next))
     await queueDefaultScores(tenantId)
-  return { query: offer, budgetMicro: input.budgetMicro }
+  return { query: offer, signals, budgetMicro: input.budgetMicro }
 }
 
 export async function getSocialSettings(

@@ -15,6 +15,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { api } from "@/lib/api"
+import { experienceStanding } from "@/src/intelligence/brief"
 import { RECOMMENDATION_CLASS, pct, tieLabel } from "@/lib/format"
 import {
   PLATFORM_LABEL,
@@ -27,7 +28,7 @@ function fitNote(row: ReferralView): string {
   if (row.fitSource === "none") return "Not enough information to judge."
   if (row.fitSource === "pending") return "Not rated yet."
   const how = row.agentReviewed
-    ? "Reviewed in depth by the AI agent."
+    ? "Reviewed by the AI agent."
     : "Read by AI from everything we know."
   return row.confidence === "low"
     ? `${how} Low confidence: the facts are thin${row.canEnrich ? ", and fetching their full profile may change this" : ""}.`
@@ -402,11 +403,33 @@ function Facts({ profile: p }: { profile: ProspectProfile }) {
         <ul className="space-y-1">
           {p.experience.map((e, i) => (
             <li key={i}>
+              <span className="text-muted-foreground">
+                {experienceStanding(e.period, i)} ·{" "}
+              </span>
               <span className="font-medium">{e.title ?? "Role unknown"}</span>
               <span className="text-muted-foreground"> at {e.company}</span>
               {e.period ? (
                 <span className="text-muted-foreground"> · {e.period}</span>
               ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null,
+    ],
+    [
+      "Websites",
+      p.sites.length ? (
+        <ul className="space-y-1">
+          {p.sites.map((site) => (
+            <li key={site.url}>
+              <a
+                href={site.url}
+                target="_blank"
+                rel="noreferrer"
+                className="underline-offset-2 hover:underline"
+              >
+                {site.title ?? site.url}
+              </a>
             </li>
           ))}
         </ul>

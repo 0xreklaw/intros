@@ -11,7 +11,7 @@ import { recordCall, tregCall, tregConfigured } from "../enrichment/index"
 import { queryHash } from "../intelligence/context"
 import { companyKey } from "./names"
 import { text } from "./parse"
-import { getDefaultQuery } from "./settings"
+import { getScoredOffer } from "./settings"
 import {
   SOCIAL_PLATFORMS,
   type SocialPlatform,
@@ -83,7 +83,7 @@ export async function listClients(
   tenantId: string,
   onlyClientId?: string
 ): Promise<ClientSummary[]> {
-  const defaultHash = queryHash(await getDefaultQuery(tenantId))
+  const defaultHash = queryHash(await getScoredOffer(tenantId))
   return withTenant(tenantId, async (db) => {
     const clients = await db
       .select()

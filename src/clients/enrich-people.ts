@@ -15,7 +15,9 @@ import {
   reachReady,
   storedContacts,
 } from "./contacts"
+import { linksIn } from "./pages"
 import { list, rec, text } from "./parse"
+import { readPersonPage } from "./read-page"
 import { reachFor } from "./person"
 import { assertClient, findOrCreateCompany, linkedinSlug } from "./service"
 import { profileUrl, type EnrichSummary, type SocialPlatform } from "./types"
@@ -97,6 +99,23 @@ export function profileDigest(p: LinkedinProfile): string {
   return parts.join("\n").slice(0, DIGEST_MAX)
 }
 
+/** Links in the bio that are not already saved as an opened page. Two is enough to see the business. */
+function unreadLinks(
+  summary: string | null,
+  metadata: Record<string, unknown> | null
+): string[] {
+  const opened = new Set(
+    list(metadata?.pages).flatMap((p) => {
+      const url = text(p.url)
+      const finalUrl = text(p.finalUrl)
+      return [url, finalUrl].flatMap((value) => value ?? [])
+    })
+  )
+  return linksIn(summary ?? "")
+    .filter((url) => !opened.has(url))
+    .slice(0, 2)
+}
+
 interface Target {
   id: string
   name: string | null
@@ -106,6 +125,8 @@ interface Target {
   emails: string[]
   phones: string[]
   reachReady: boolean
+  /** Website links in the bio that have not been opened yet. At most two. */
+  links: string[]
 }
 
 /** The requested people who are actually in this client's networks. */
@@ -142,6 +163,7 @@ async function loadTargets(
       .select({
         id: people.id,
         name: people.name,
+        summary: people.summary,
         metadata: people.metadata,
         domain: companies.domain,
       })
@@ -178,6 +200,7 @@ async function loadTargets(
         enriched: Boolean(r.metadata?.enrichedAt),
         emails: saved.emails,
         phones: saved.phones,
+        links: unreadLinks(r.summary, r.metadata),
         reachReady: reachReady(r.metadata),
       }
     })
@@ -315,15 +338,17 @@ export async function enrichPeople(params: {
   const personIds = [...new Set(params.personIds)]
   const targets = await loadTargets(params.tenantId, params.clientId, personIds)
   const todo = targets.filter(
-    (t) => t.linkedinUrl && (!t.enriched || !t.reachReady)
+    (t) =>
+      t.links.length > 0 || (t.linkedinUrl && (!t.enriched || !t.reachReady))
   )
-  const estimate = todo.reduce(
-    (sum, target) =>
+  const estimate = todo.reduce((sum, target) => {
+    if (!target.linkedinUrl) return sum
+    return (
       sum +
       (target.enriched ? 0 : ESTIMATE_PER_PROFILE_MICRO) +
-      (target.reachReady ? 0 : ESTIMATE_PER_CONTACT_MICRO * 2),
-    0
-  )
+      (target.reachReady ? 0 : ESTIMATE_PER_CONTACT_MICRO * 2)
+    )
+  }, 0)
   const summary: EnrichSummary = {
     people: todo.length,
     skipped: personIds.length - todo.length,
@@ -341,14 +366,16 @@ export async function enrichPeople(params: {
     await fillReached()
     return summary
   }
-  if (!tregConfigured()) {
+  if (!tregConfigured() && todo.some((t) => t.linkedinUrl)) {
     summary.errors.push(
       "treg is not configured. Set TREG_API_KEY in .env and restart."
     )
-    summary.people = 0
-    summary.costMicro = 0
-    await fillReached()
-    return summary
+    if (todo.every((t) => !t.links.length)) {
+      summary.people = 0
+      summary.costMicro = 0
+      await fillReached()
+      return summary
+    }
   }
 
   summary.costMicro = 0
@@ -384,7 +411,8 @@ export async function enrichPeople(params: {
   }
 
   const enrichOne = async (target: Target) => {
-    if (!target.enriched && target.linkedinUrl) {
+    const canCall = tregConfigured() && Boolean(target.linkedinUrl)
+    if (canCall && !target.enriched && target.linkedinUrl) {
       const result = await tregCall({
         toolId: PROFILE_TOOL,
         body: { linkedin_url: target.linkedinUrl },
@@ -413,15 +441,27 @@ export async function enrichPeople(params: {
         await saveProfile(params.tenantId, target.id, profile)
       }
     }
-    const emails = target.reachReady
-      ? []
-      : await lookup(target, EMAIL_TOOL, emailsFrom)
-    const phones = target.reachReady
-      ? []
-      : await lookup(target, PHONE_TOOL, phonesFrom)
-    if (!target.reachReady)
+    const emails =
+      !canCall || target.reachReady
+        ? []
+        : await lookup(target, EMAIL_TOOL, emailsFrom)
+    const phones =
+      !canCall || target.reachReady
+        ? []
+        : await lookup(target, PHONE_TOOL, phonesFrom)
+    if (canCall && !target.reachReady)
       await saveContacts(params.tenantId, target.id, { emails, phones })
-    summary.people++
+    let opened = 0
+    for (const url of target.links) {
+      const page = await readPersonPage({
+        tenantId: params.tenantId,
+        personId: target.id,
+        url,
+      })
+      if ("error" in page) summary.errors.push(page.error)
+      else opened++
+    }
+    if (canCall || opened) summary.people++
   }
 
   let next = 0

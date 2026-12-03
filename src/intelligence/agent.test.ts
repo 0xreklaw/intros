@@ -64,6 +64,12 @@ function hooks(over: Partial<AgentHooks> = {}) {
           },
         ])
       ),
+    readPage: async (id, url) => ({
+      url,
+      title: "Acme",
+      text: "Sells memberships.",
+      facts: `facts of ${id}\nWebsite read now: ${url}: Sells memberships.`,
+    }),
     ...over,
   }
   return { h, enriched }
@@ -219,6 +225,30 @@ test("a plain reply ends the run with notes", async () => {
   const r = await reviewCandidates(base(chat, h))
   assert.equal(r.notes, "Looks right to me.")
   assert.equal(r.steps, 1)
+})
+
+test("read_page keeps the page and refuses a link that is not theirs", async () => {
+  const { chat, seen } = script(
+    say(call("read_page", { ref: "p1", url: "https://t.co/acme" })),
+    say(call("read_page", { ref: "p1", url: "https://other.example" })),
+    say(call("submit_ranking", { entries: [] }))
+  )
+  const { h } = hooks({
+    readPage: async (id, url) =>
+      url.includes("other.example")
+        ? { error: "That link is not on this person." }
+        : {
+            url,
+            title: "Acme",
+            text: "Sells memberships.",
+            facts: `Website read now: ${url}`,
+          },
+  })
+  const r = await reviewCandidates(base(chat, h))
+  assert.match(String(seen[1]!.at(-1)!.content), /Sells memberships/)
+  assert.match(String(seen[2]!.at(-1)!.content), /not on this person/)
+  assert.equal(r.error, null)
+  assert.equal(r.steps, 3)
 })
 
 test("a failing enrich hook does not end the run", async () => {

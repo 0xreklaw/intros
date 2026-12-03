@@ -57,6 +57,11 @@ export interface SearchSettings {
    * would buy it. A typed search on a client only narrows this.
    */
   query: string
+  /**
+   * Events to watch for, in the user's words. A higher priority counts more.
+   * Only something already written on the person can count. Empty is allowed.
+   */
+  signals: string
   /** Most the review agent may spend fetching profiles during one search, in micro-USD. */
   budgetMicro: number
 }
@@ -197,6 +202,8 @@ export interface ProspectProfile {
   about: string | null
   experience: { title: string | null; company: string; period: string | null }[]
   skills: string[]
+  /** Pages opened from a link on this person. */
+  sites: { url: string; title: string | null }[]
   /** When a full LinkedIn profile was last fetched. */
   enrichedAt: string | null
   profiles: ProfileLink[]

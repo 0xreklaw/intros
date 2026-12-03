@@ -43,6 +43,17 @@ export interface AgentHooks {
   }>
   /** Judge these people again from the facts now held. Missing ids could not be judged. */
   rescore(ids: string[]): Promise<Map<string, Judgement & { facts: string }>>
+  /**
+   * Open a page linked from this person and return the text, plus the facts with that page
+   * included. `{ error }` when the link is not theirs or the page could not be read.
+   */
+  readPage(
+    id: string,
+    url: string
+  ): Promise<
+    | { url: string; title: string | null; text: string; facts: string }
+    | { error: string }
+  >
 }
 
 export interface ReviewParams {
@@ -72,7 +83,10 @@ export interface ReviewResult {
   error: string | null
 }
 
-const MAX_STEPS = 6
+const MAX_STEPS = 8
+/** Pages opened in one review. Enough to understand a few businesses, not to crawl the web. */
+const MAX_PAGES = 12
+const MAX_PAGES_EACH = 3
 const SHOWN_UP_FRONT = 15
 const PAGE = 20
 
@@ -82,6 +96,10 @@ const listArgs = z.object({
   limit: z.number().int().min(1).max(PAGE).default(PAGE),
 })
 const personArgs = z.object({ ref: z.string() })
+const pageArgs = z.object({
+  ref: z.string(),
+  url: z.string().trim().min(1).max(500),
+})
 const enrichArgs = z.object({ refs: refList })
 const submitArgs = z.object({
   entries: z
@@ -122,6 +140,12 @@ function tools(canEnrich: boolean): ToolSpec[] {
       { ref: { type: "string" } },
       ["ref"]
     ),
+    fn(
+      "read_page",
+      "Open a web page linked from this person, including a shortened link such as t.co, or another page on a site already opened for them. Use it when the bio links somewhere and you cannot yet tell what they sell.",
+      { ref: { type: "string" }, url: { type: "string" } },
+      ["ref", "url"]
+    ),
     ...(canEnrich
       ? [
           fn(
@@ -160,13 +184,17 @@ const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(4)}`
 function systemPrompt(p: ReviewParams, canEnrich: boolean): string {
   return [
     "You review the best matches before they are shown to a user who wants to ask for introductions.",
-    "The brief says what the user sells and which situation creates a buyer. A person can be a strong match because of that situation, not because they named the product. A strong match needs only one product.",
+    "The brief says what the user sells, which situation creates a buyer, and which events to watch for. A high-priority event that the facts support is a strong match. Do not treat an event as seen unless the facts show it. A strong match needs only one product.",
+    "A score above 40 must name which product they would buy and the current fact behind it. A founder, a website, or an old job is not enough when you cannot tell what they do now. Score that person 40 or below.",
+    "If their company already builds or sells what the user sells, score them 15 or below. A payments, banking, or card company is not a buyer of payments. Use what a named company is known for.",
+    'A current role or a page you just opened outweighs an older role. An old job is a weak sign of what they need now. A line that starts "What they do now" is the business.',
     "A first pass has scored each candidate from 0 to 100 and said how confident it was. Your job is to find where it is likely wrong or unsure, and fix that.",
     "Use get_person to read the facts behind a score. Trust only facts you are shown; never guess.",
+    "When the facts include a link and you still cannot tell what the business is, call read_page on that link before you decide. Follow shortened links. You may open another page on a site you already read.",
     canEnrich
-      ? `When a promising candidate (score about 40 or more) has low confidence and can_enrich is true, fetching their full LinkedIn profile is worth it. Do not fetch people who are clearly wrong or already confident. You may spend up to ${usd(p.budgetMicro)}; a profile costs about ${usd(p.costPerProfileMicro)}. Ask for the people in one or two calls.`
-      : "You cannot fetch more information, so judge from what we hold.",
-    "Finish by calling submit_ranking with a score (0 to 100) and a one-sentence reason (at most 20 words, naming the fact it rests on) for every candidate whose score should change or that you re-judged.",
+      ? `When a promising candidate (score about 40 or more) has low confidence and can_enrich is true, fetching their full LinkedIn profile is also worth it. Do not fetch people who are clearly wrong or already confident. You may spend up to ${usd(p.budgetMicro)}; a profile costs about ${usd(p.costPerProfileMicro)}. Ask for the people in one or two calls.`
+      : "You cannot fetch a LinkedIn profile. A linked website can still be opened.",
+    "Finish by calling submit_ranking with a score (0 to 100) and a one-sentence reason (at most 25 words) for every candidate whose score should change or that you re-judged. Above 40, name the product and the current fact.",
     `You have ${p.maxSteps ?? MAX_STEPS} turns. Be economical.`,
   ].join("\n")
 }
@@ -197,6 +225,8 @@ export async function reviewCandidates(p: ReviewParams): Promise<ReviewResult> {
   const facts = new Map(order.map((c) => [c.id, c.facts]))
   const fetched = new Set<string>()
   const touched = new Set<string>()
+  const pages = new Map<string, number>()
+  let pagesOpened = 0
 
   let spent = 0
   let steps = 0
@@ -240,6 +270,30 @@ export async function reviewCandidates(p: ReviewParams): Promise<ReviewResult> {
         facts: facts.get(c.id),
         introducers: c.introducers,
         profile_fetched: fetched.has(c.id),
+      }
+    }
+
+    if (name === "read_page") {
+      const a = pageArgs.safeParse(args)
+      const c = a.success ? candidateFor(a.data.ref) : undefined
+      if (!a.success || !c)
+        return {
+          error: "Unknown ref, or a missing url. Use a ref from the list.",
+        }
+      const opened = pages.get(c.id) ?? 0
+      if (pagesOpened >= MAX_PAGES || opened >= MAX_PAGES_EACH)
+        return { error: "No more pages can be opened in this review." }
+      touched.add(c.id)
+      const result = await p.hooks.readPage(c.id, a.data.url)
+      if ("error" in result) return result
+      pagesOpened++
+      pages.set(c.id, opened + 1)
+      facts.set(c.id, result.facts)
+      return {
+        ref: refOf.get(c.id),
+        url: result.url,
+        title: result.title,
+        text: result.text,
       }
     }
 
