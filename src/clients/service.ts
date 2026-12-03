@@ -60,15 +60,23 @@ function normalizeDomain(input: string): string | null {
   return host && host.includes(".") ? host : null
 }
 
-/** "https://linkedin.com/in/jane-doe/" -> "jane-doe" */
-export function linkedinSlug(url: string): string | null {
-  try {
-    const u = new URL(url.startsWith("http") ? url : `https://${url}`)
-    const slug = u.pathname.split("/").filter(Boolean).pop()
-    return slug ? slug.toLowerCase() : null
-  } catch {
-    return null
-  }
+/**
+ * "https://linkedin.com/in/jane-doe/", "linkedin.com/in/jane-doe" and "jane-doe"
+ * all become "jane-doe". A bare slug has no path, so it is the slug itself.
+ */
+export function linkedinSlug(value: string): string | null {
+  const path =
+    value
+      .trim()
+      .replace(/^[a-z]+:\/\//i, "")
+      .replace(/^www\./i, "")
+      .split(/[?#]/)[0] ?? ""
+  const parts = path.split("/").filter(Boolean)
+  const inAt = parts.findIndex((part) => part.toLowerCase() === "in")
+  const slug = (inAt >= 0 ? parts[inAt + 1] : parts[parts.length - 1]) ?? ""
+  const handle = slug.replace(/^@/, "").toLowerCase()
+  if (!handle || handle.includes(".")) return null
+  return handle
 }
 
 export function normalizeHandle(handle: string): string {
