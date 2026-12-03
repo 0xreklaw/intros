@@ -74,7 +74,8 @@ export function tregBackoffMs(status: number, retry: number): number {
   return [3_000, 10_000, 20_000][retry] ?? 20_000
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
  * Send until the call works, the error is permanent, or the attempts run out.
