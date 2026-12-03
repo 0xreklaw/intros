@@ -72,8 +72,7 @@ export interface McpGateInput {
 }
 
 export type McpGateResult =
-  | { ok: true }
-  | { ok: false; status: 401 | 403 | 404 | 503; message: string }
+  { ok: true } | { ok: false; status: 401 | 403 | 404 | 503; message: string }
 
 function presentedSecret(input: McpGateInput): string | null {
   return (

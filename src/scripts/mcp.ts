@@ -14,7 +14,10 @@ const handle = serveStdio(() => {
   return server
 })
 
+let stopping = false
 const shutdown = () => {
+  if (stopping) return
+  stopping = true
   void handle.close().finally(() => closeDb())
 }
 

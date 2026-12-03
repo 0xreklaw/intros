@@ -336,7 +336,9 @@ export function createIntrosServer(): McpServer {
         call("GET", "/api/settings/countries"),
         call("GET", "/api/settings/social"),
       ])
-      const failed = [search, countries, social].find((res) => res.status >= 400)
+      const failed = [search, countries, social].find(
+        (res) => res.status >= 400
+      )
       if (failed) return toolResult(failed)
       const section = (res: ApiResponse) =>
         res.body && typeof res.body === "object" && "settings" in res.body
@@ -367,7 +369,9 @@ export function createIntrosServer(): McpServer {
         }),
         z.object({
           section: z.literal("social"),
-          platforms: z.array(z.enum(SOCIAL_PLATFORMS)).max(SOCIAL_PLATFORMS.length),
+          platforms: z
+            .array(z.enum(SOCIAL_PLATFORMS))
+            .max(SOCIAL_PLATFORMS.length),
           maxPerList: z.number().int().min(10).max(2000),
           mutualOnly: z.boolean(),
         }),

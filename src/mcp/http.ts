@@ -3,12 +3,10 @@ import { createIntrosServer } from "./server"
 
 /**
  * Streamable HTTP for hosted agents (ChatGPT, Cursor over a URL, Claude).
- * One fresh server per request, so any instance can answer. JSON responses
- * keep proxies from having to hold an event stream open.
+ * One fresh server per request, so any instance can answer. Tools return one
+ * JSON result, so the handler does not need a long-lived event stream.
  */
-export const mcpHandler = createMcpHandler(() => createIntrosServer(), {
-  responseMode: "json",
-})
+export const mcpHandler = createMcpHandler(() => createIntrosServer())
 
 export const MCP_CORS: Record<string, string> = {
   "access-control-allow-origin": "*",

@@ -47,10 +47,7 @@ test("bearer, basic auth, and the URL token all match the app password", () => {
     true
   )
   const basic = Buffer.from(`anyone:${password}`).toString("base64")
-  assert.equal(
-    mcpGate({ ...base, authorization: `Basic ${basic}` }).ok,
-    true
-  )
+  assert.equal(mcpGate({ ...base, authorization: `Basic ${basic}` }).ok, true)
   assert.equal(mcpGate({ ...base, queryToken: password }).ok, true)
   assert.equal(mcpGate({ ...base, pathToken: password }).ok, true)
   assert.equal(mcpGate({ ...base, queryToken: "nope" }).ok, false)

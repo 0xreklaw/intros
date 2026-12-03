@@ -24,11 +24,11 @@ The same product speaks MCP, so Cursor, ChatGPT, Claude, and VS Code can run it.
 
 **On this machine.** The repo already has the config. Restart the client once if Intros is not listed.
 
-| Client | Config |
-| --- | --- |
-| Cursor | [`.cursor/mcp.json`](.cursor/mcp.json) |
-| Claude Code | [`.mcp.json`](.mcp.json) |
-| VS Code | [`.vscode/mcp.json`](.vscode/mcp.json) |
+| Client      | Config                                 |
+| ----------- | -------------------------------------- |
+| Cursor      | [`.cursor/mcp.json`](.cursor/mcp.json) |
+| Claude Code | [`.mcp.json`](.mcp.json)               |
+| VS Code     | [`.vscode/mcp.json`](.vscode/mcp.json) |
 
 The server is a local process (`npm run mcp`). It reads `.env` and the database. The website does not have to be running.
 
@@ -77,7 +77,7 @@ Search, the budget for fetching profiles, countries to include or exclude, and w
 | `npm run verify`             | Typecheck, lint, format check and tests: what CI runs                 |
 | `npm test`                   | Unit tests (no network, no database)                                  |
 | `npm run eval`               | Check search quality against the real model. Needs a key, costs cents |
-| `npm run mcp`                | MCP server on stdio, for a local agent                                 |
+| `npm run mcp`                | MCP server on stdio, for a local agent                                |
 | `npm run format`             | Format everything with Prettier                                       |
 
 ## Deploying

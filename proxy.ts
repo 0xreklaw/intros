@@ -18,10 +18,7 @@ import {
 function denied(status: number, message: string) {
   const headers = new Headers()
   if (status === 401) {
-    headers.append(
-      "www-authenticate",
-      'Basic realm="Intros", charset="UTF-8"'
-    )
+    headers.append("www-authenticate", 'Basic realm="Intros", charset="UTF-8"')
     headers.append("www-authenticate", 'Bearer realm="Intros"')
   }
   return new NextResponse(message, { status, headers })
@@ -54,7 +51,8 @@ export function proxy(req: NextRequest) {
   }
 
   const given = secretFromAuthorization(req.headers.get("authorization"))
-  if (given !== null && secretsMatch(given, expected)) return NextResponse.next()
+  if (given !== null && secretsMatch(given, expected))
+    return NextResponse.next()
 
   return denied(401, "Password required.")
 }
