@@ -62,8 +62,9 @@ const envSchema = z.object({
    */
   APP_PASSWORD: optional,
   /**
-   * When set, long work (network imports and rating) is written to `jobs` and a
-   * separate worker runs it. The web process only reads. Set this on Vercel.
+   * When set, long work (network imports, rating and review) is written to
+   * `jobs` and a separate worker runs it. The web process only reads. Set this
+   * on Vercel.
    */
   WORK_QUEUE: z
     .string()

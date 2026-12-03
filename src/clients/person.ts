@@ -1,19 +1,26 @@
-import { and, eq, inArray } from "drizzle-orm"
+import { and, desc, eq, inArray } from "drizzle-orm"
 import { withTenant } from "../db/client"
 import { mergeJson } from "../db/json"
 import {
   companies,
+  fitScores,
   people,
   personIdentities,
   relationshipEdges,
 } from "../db/schema/index"
 import { factsBrief, factsText, hasFacts } from "../intelligence/brief"
-import { sha1 } from "../intelligence/context"
+import { queryHash, sha1 } from "../intelligence/context"
 import { llmConfigured, writeBrief } from "../intelligence/llm"
+import { reachReady, storedContacts } from "./contacts"
 import { text } from "./parse"
 import { profileLinks, prospectFacts } from "./profiles"
 import { ClientError, assertClient } from "./service"
-import { SOCIAL_PLATFORMS, type ProspectProfile } from "./types"
+import { getDefaultQuery } from "./settings"
+import {
+  SOCIAL_PLATFORMS,
+  type EnrichSummary,
+  type ProspectProfile,
+} from "./types"
 
 /**
  * One prospect in full: every fact we hold, and a short written profile of them. The profile
@@ -24,6 +31,79 @@ import { SOCIAL_PLATFORMS, type ProspectProfile } from "./types"
 interface StoredBrief {
   text: string
   factsHash: string
+}
+
+/** Email, phone, socials and the latest reason, for the people an agent wants to reach. */
+export async function reachFor(
+  tenantId: string,
+  personIds: string[]
+): Promise<EnrichSummary["reached"]> {
+  if (!personIds.length) return []
+  const hash = queryHash(await getDefaultQuery(tenantId))
+  return withTenant(tenantId, async (db) => {
+    const rows = await db
+      .select({
+        id: people.id,
+        name: people.name,
+        metadata: people.metadata,
+      })
+      .from(people)
+      .where(and(eq(people.tenantId, tenantId), inArray(people.id, personIds)))
+    const identities = await db
+      .select({
+        personId: personIdentities.personId,
+        provider: personIdentities.provider,
+        handle: personIdentities.handle,
+        url: personIdentities.url,
+      })
+      .from(personIdentities)
+      .where(
+        and(
+          eq(personIdentities.tenantId, tenantId),
+          inArray(personIdentities.personId, personIds),
+          inArray(personIdentities.provider, [...SOCIAL_PLATFORMS])
+        )
+      )
+    const scores = await db
+      .select({
+        personId: fitScores.personId,
+        queryHash: fitScores.queryHash,
+        score: fitScores.score,
+        reason: fitScores.reason,
+        createdAt: fitScores.createdAt,
+      })
+      .from(fitScores)
+      .where(
+        and(
+          eq(fitScores.tenantId, tenantId),
+          inArray(fitScores.personId, personIds)
+        )
+      )
+      .orderBy(desc(fitScores.createdAt))
+
+    const byPerson = new Map<string, (typeof scores)[number]>()
+    for (const score of scores) {
+      const current = byPerson.get(score.personId)
+      if (!current || (score.queryHash === hash && current.queryHash !== hash))
+        byPerson.set(score.personId, score)
+    }
+
+    return rows.map((row) => {
+      const contacts = storedContacts(row.metadata)
+      const score = byPerson.get(row.id)
+      return {
+        personId: row.id,
+        name: row.name,
+        emails: contacts.emails,
+        phones: contacts.phones,
+        socials: profileLinks(
+          identities.filter((identity) => identity.personId === row.id)
+        ),
+        reason: score?.reason ?? null,
+        fit: score ? score.score / 100 : null,
+      }
+    })
+  })
 }
 
 export async function getProspectProfile(params: {
@@ -108,6 +188,7 @@ export async function getProspectProfile(params: {
 
   const { row, identities } = loaded
   const facts = prospectFacts(row)
+  const [reach] = await reachFor(tenantId, [personId])
 
   // The written profile: saved copy if the facts have not changed, else write one.
   const factsString = factsText(facts)
@@ -155,6 +236,11 @@ export async function getProspectProfile(params: {
     skills: facts.skills,
     enrichedAt: text(row.metadata?.enrichedAt),
     profiles: profileLinks(identities),
+    emails: reach?.emails ?? [],
+    phones: reach?.phones ?? [],
+    reachReady: reachReady(row.metadata),
+    reason: reach?.reason ?? null,
+    fit: reach?.fit ?? null,
     brief: brief ?? { text: factsBrief(facts), source: "facts" },
   }
 }

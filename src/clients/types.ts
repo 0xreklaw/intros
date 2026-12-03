@@ -52,11 +52,17 @@ export function profileUrl(platform: SocialPlatform, handle: string): string {
 
 /** How searching behaves for the whole workspace. */
 export interface SearchSettings {
-  /** The search that runs when none is typed. */
+  /**
+   * What the workspace sells. The ranking finds people whose situation means they
+   * would buy it. A typed search on a client only narrows this.
+   */
   query: string
   /** Most the review agent may spend fetching profiles during one search, in micro-USD. */
   budgetMicro: number
 }
+
+/** The offer can be a product catalog. Longer than that is refused. */
+export const MAX_OFFER_CHARS = 12_000
 
 /** The most a search may be allowed to spend on profiles: one dollar. */
 export const MAX_SEARCH_BUDGET_MICRO = 1_000_000
@@ -161,6 +167,11 @@ export interface SearchResponse {
   pending: number
   /** A worker is rating or reviewing, so this request did not call the model. */
   queued: boolean
+  /**
+   * The worker rates and reviews on its own. The page only watches.
+   * False when this process does the work inside the request.
+   */
+  automatic: boolean
   /** When the worker last checked in. The page uses it to tell a live job from a stuck one. */
   jobAt: string | null
   /** Everyone is read and the top matches have not had the agent's review yet. */
@@ -189,6 +200,14 @@ export interface ProspectProfile {
   /** When a full LinkedIn profile was last fetched. */
   enrichedAt: string | null
   profiles: ProfileLink[]
+  emails: string[]
+  phones: string[]
+  /** Email and phone have been looked up, even when nothing was found. */
+  reachReady: boolean
+  /** Why they match the search, when they have been rated. */
+  reason: string | null
+  /** 0 to 1. Null when they have not been rated. */
+  fit: number | null
   /** Written from the facts above. `ai` when a model wrote it, `facts` when assembled without one. */
   brief: { text: string; source: "ai" | "facts" }
 }
@@ -201,6 +220,16 @@ export interface EnrichSummary {
   costMicro: number
   /** Failures, one message each. */
   errors: string[]
+  /** What we can use to reach each person, including anything already on file. */
+  reached: {
+    personId: string
+    name: string | null
+    emails: string[]
+    phones: string[]
+    socials: ProfileLink[]
+    reason: string | null
+    fit: number | null
+  }[]
 }
 
 export interface ImportResult {

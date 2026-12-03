@@ -8,7 +8,7 @@ import {
   scoreCards,
   type CardScore,
 } from "../intelligence/llm"
-import type { SearchBrief } from "../intelligence/search-brief"
+import { normalizeBrief, type SearchBrief } from "../intelligence/search-brief"
 import type { PoolPerson } from "./pool"
 
 /**
@@ -40,7 +40,7 @@ export async function ensureBrief(
       .limit(1)
     return row?.brief ?? null
   })
-  if (saved) return saved
+  if (saved) return normalizeBrief(saved)
 
   const brief = await interpretQuery(query)
   await withTenant(tenantId, async (db) => {
@@ -51,6 +51,27 @@ export async function ensureBrief(
       .onConflictDoNothing()
   })
   return brief
+}
+
+/** The brief already written for this search, if the offer has been read. Does not call the model. */
+export async function loadBrief(
+  tenantId: string,
+  qHash: string
+): Promise<SearchBrief | null> {
+  const saved = await withTenant(tenantId, async (db) => {
+    const [row] = await db
+      .select({ brief: searchBriefs.brief })
+      .from(searchBriefs)
+      .where(
+        and(
+          eq(searchBriefs.tenantId, tenantId),
+          eq(searchBriefs.queryHash, qHash)
+        )
+      )
+      .limit(1)
+    return row?.brief ?? null
+  })
+  return saved ? normalizeBrief(saved) : null
 }
 
 /** Saved judgements for a search, keyed by person, with the facts they were made from. */

@@ -17,7 +17,7 @@ export default async function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <PageBody>
-        <div className="mx-auto grid w-full max-w-xl gap-4">
+        <div className="mx-auto grid w-full max-w-3xl gap-4">
           <SettingsForm initial={await getSearchSettings(tenant.id)} />
           <CountrySettingsForm initial={await getCountrySettings(tenant.id)} />
           <SocialSettingsForm initial={await getSocialSettings(tenant.id)} />

@@ -9,8 +9,8 @@ import {
 import { tenants } from "./tenants"
 
 /**
- * Per-tenant settings. `defaultQuery` is the default search: plain words describing who your
- * clients should introduce you to. It drives the general fit score. One row per tenant.
+ * Per-tenant settings. `defaultQuery` is the offer: what this workspace sells. The ranking
+ * finds people whose situation means they would buy it. One row per tenant.
  */
 export const tenantProfiles = pgTable("tenant_profiles", {
   tenantId: uuid("tenant_id")

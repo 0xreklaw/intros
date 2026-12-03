@@ -61,7 +61,7 @@ export function SearchComposer({
               onClick={onBackToDefault}
               className="shrink-0 text-foreground underline"
             >
-              Back to default
+              Back to your offer
             </button>
           </div>
         ) : null}
@@ -76,12 +76,12 @@ export function SearchComposer({
             ref={ref}
             rows={1}
             value={value}
-            aria-label="Who are you looking for?"
+            aria-label="Narrow who to sell to"
             disabled={unavailable}
             placeholder={
               unavailable
                 ? "Search needs an AI key (OPENROUTER_API_KEY)"
-                : "Who are you looking for? For example: business owners in marketing"
+                : "Narrow the offer. For example: agencies, or people who just started a company"
             }
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {

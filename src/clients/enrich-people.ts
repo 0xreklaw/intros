@@ -8,9 +8,17 @@ import {
   relationshipEdges,
 } from "../db/schema/index"
 import { recordCall, tregCall, tregConfigured } from "../enrichment/index"
+import {
+  emailsFrom,
+  phonesFrom,
+  socialsFromProfile,
+  reachReady,
+  storedContacts,
+} from "./contacts"
 import { list, rec, text } from "./parse"
-import { assertClient, findOrCreateCompany } from "./service"
-import type { EnrichSummary } from "./types"
+import { reachFor } from "./person"
+import { assertClient, findOrCreateCompany, linkedinSlug } from "./service"
+import { profileUrl, type EnrichSummary, type SocialPlatform } from "./types"
 
 /**
  * Context for the people worth a closer look. For each person with a LinkedIn profile we fetch
@@ -18,9 +26,14 @@ import type { EnrichSummary } from "./types"
  * and set their title, company and industry. The raw response is stored like any treg call.
  */
 
-const TOOL_ID = "treg.linkedin.user.profile"
+const PROFILE_TOOL = "treg.linkedin.user.profile"
+const EMAIL_TOOL = "treg.people.email.find"
+const PHONE_TOOL = "treg.people.phone.find"
 /** What one profile costs, rounded up a little, for the estimate shown before running. */
 export const ESTIMATE_PER_PROFILE_MICRO = 2000
+/** A work email or a phone, capped well under the worst provider. */
+const ESTIMATE_PER_CONTACT_MICRO = 20_000
+const CONTACT_MAX_USD = 0.2
 /** Most profiles fetched at once. */
 const CONCURRENCY = 5
 const DIGEST_MAX = 1200
@@ -86,8 +99,13 @@ export function profileDigest(p: LinkedinProfile): string {
 
 interface Target {
   id: string
+  name: string | null
+  domain: string | null
   linkedinUrl: string | null
   enriched: boolean
+  emails: string[]
+  phones: string[]
+  reachReady: boolean
 }
 
 /** The requested people who are actually in this client's networks. */
@@ -121,8 +139,20 @@ async function loadTargets(
     if (!ids.length) return []
 
     const rows = await db
-      .select({ id: people.id, metadata: people.metadata })
+      .select({
+        id: people.id,
+        name: people.name,
+        metadata: people.metadata,
+        domain: companies.domain,
+      })
       .from(people)
+      .leftJoin(
+        companies,
+        and(
+          eq(companies.id, people.companyId),
+          eq(companies.tenantId, people.tenantId)
+        )
+      )
       .where(and(eq(people.tenantId, tenantId), inArray(people.id, ids)))
     const linkedin = await db
       .select({
@@ -138,11 +168,19 @@ async function loadTargets(
         )
       )
     const urlBy = new Map(linkedin.map((l) => [l.personId, l.url]))
-    return rows.map((r) => ({
-      id: r.id,
-      linkedinUrl: urlBy.get(r.id) ?? null,
-      enriched: Boolean(r.metadata?.enrichedAt),
-    }))
+    return rows.map((r) => {
+      const saved = storedContacts(r.metadata)
+      return {
+        id: r.id,
+        name: r.name,
+        domain: r.domain,
+        linkedinUrl: urlBy.get(r.id) ?? null,
+        enriched: Boolean(r.metadata?.enrichedAt),
+        emails: saved.emails,
+        phones: saved.phones,
+        reachReady: reachReady(r.metadata),
+      }
+    })
   })
 }
 
@@ -194,9 +232,78 @@ async function saveProfile(
   })
 }
 
+async function saveSocials(
+  tenantId: string,
+  personId: string,
+  links: { platform: SocialPlatform; url: string }[]
+) {
+  if (!links.length) return
+  await withTenant(tenantId, async (db) => {
+    const existing = await db
+      .select({ provider: personIdentities.provider })
+      .from(personIdentities)
+      .where(
+        and(
+          eq(personIdentities.tenantId, tenantId),
+          eq(personIdentities.personId, personId)
+        )
+      )
+    const have = new Set(existing.map((row) => row.provider))
+    for (const link of links) {
+      if (have.has(link.platform)) continue
+      const handle =
+        link.platform === "linkedin"
+          ? linkedinSlug(link.url)
+          : link.url.split("/").filter(Boolean).pop()?.replace(/^@/, "")
+      if (!handle) continue
+      await db
+        .insert(personIdentities)
+        .values({
+          tenantId,
+          personId,
+          provider: link.platform,
+          providerId: `${link.platform}:${handle.toLowerCase()}`,
+          handle,
+          url: profileUrl(link.platform, handle),
+        })
+        .onConflictDoNothing()
+      have.add(link.platform)
+    }
+  })
+}
+
+async function saveContacts(
+  tenantId: string,
+  personId: string,
+  contacts: { emails: string[]; phones: string[] }
+) {
+  await withTenant(tenantId, async (db) => {
+    const [current] = await db
+      .select({ metadata: people.metadata })
+      .from(people)
+      .where(and(eq(people.tenantId, tenantId), eq(people.id, personId)))
+      .limit(1)
+    if (!current) return
+    const saved = storedContacts(current.metadata)
+    await db
+      .update(people)
+      .set({
+        metadata: mergeJson(people.metadata, {
+          contacts: {
+            emails: [...new Set([...saved.emails, ...contacts.emails])],
+            phones: [...new Set([...saved.phones, ...contacts.phones])],
+            lookedUp: true,
+          },
+        }),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(people.tenantId, tenantId), eq(people.id, personId)))
+  })
+}
+
 /**
- * Fetch full profiles for the given people. With `dryRun` nothing is fetched or spent; the
- * result is the estimate to show before the user confirms.
+ * Fetch a fuller profile, a work email, a phone number and any socials on the
+ * profile. With `dryRun` nothing is fetched; the result is the estimate.
  */
 export async function enrichPeople(params: {
   tenantId: string
@@ -207,48 +314,113 @@ export async function enrichPeople(params: {
 }): Promise<EnrichSummary> {
   const personIds = [...new Set(params.personIds)]
   const targets = await loadTargets(params.tenantId, params.clientId, personIds)
-  const todo = targets.filter((t) => t.linkedinUrl && !t.enriched)
+  const todo = targets.filter(
+    (t) => t.linkedinUrl && (!t.enriched || !t.reachReady)
+  )
+  const estimate = todo.reduce(
+    (sum, target) =>
+      sum +
+      (target.enriched ? 0 : ESTIMATE_PER_PROFILE_MICRO) +
+      (target.reachReady ? 0 : ESTIMATE_PER_CONTACT_MICRO * 2),
+    0
+  )
   const summary: EnrichSummary = {
     people: todo.length,
     skipped: personIds.length - todo.length,
-    costMicro: todo.length * ESTIMATE_PER_PROFILE_MICRO,
+    costMicro: estimate,
     errors: [],
+    reached: [],
   }
-  if (params.dryRun || !todo.length) return summary
+  const fillReached = async () => {
+    summary.reached = await reachFor(
+      params.tenantId,
+      targets.map((t) => t.id)
+    )
+  }
+  if (params.dryRun || !todo.length) {
+    await fillReached()
+    return summary
+  }
   if (!tregConfigured()) {
     summary.errors.push(
       "treg is not configured. Set TREG_API_KEY in .env and restart."
     )
     summary.people = 0
     summary.costMicro = 0
+    await fillReached()
     return summary
   }
 
   summary.costMicro = 0
   summary.people = 0
 
-  const enrichOne = async (target: Target) => {
+  const lookup = async (
+    target: Target,
+    toolId: string,
+    read: (body: unknown) => string[]
+  ) => {
     const result = await tregCall({
-      toolId: TOOL_ID,
-      body: { linkedin_url: target.linkedinUrl },
+      toolId,
+      body: {
+        linkedin_url: target.linkedinUrl,
+        full_name: target.name,
+        ...(target.domain ? { domain: target.domain } : {}),
+      },
       tenantSlug: params.tenantSlug,
-      feature: "person-profile",
-      maxCostUsd: 0.1,
+      feature: "person-reach",
+      maxCostUsd: CONTACT_MAX_USD,
     })
     summary.costMicro += result.costMicro
-    const profile = result.ok ? parseLinkedinProfile(result.body) : null
+    const values = result.ok ? read(result.body) : []
     await recordCall({
       tenantId: params.tenantId,
-      toolId: TOOL_ID,
+      toolId,
       personId: target.id,
       result,
-      outcome: profile ? "hit" : "error",
+      outcome: !result.ok ? "error" : values.length ? "hit" : "miss",
     })
-    if (!profile) {
-      summary.errors.push(result.error ?? "No profile returned")
-      return
+    if (!result.ok && result.error) summary.errors.push(result.error)
+    return values
+  }
+
+  const enrichOne = async (target: Target) => {
+    if (!target.enriched && target.linkedinUrl) {
+      const result = await tregCall({
+        toolId: PROFILE_TOOL,
+        body: { linkedin_url: target.linkedinUrl },
+        tenantSlug: params.tenantSlug,
+        feature: "person-profile",
+        maxCostUsd: 0.1,
+      })
+      summary.costMicro += result.costMicro
+      const profile = result.ok ? parseLinkedinProfile(result.body) : null
+      await recordCall({
+        tenantId: params.tenantId,
+        toolId: PROFILE_TOOL,
+        personId: target.id,
+        result,
+        outcome: profile ? "hit" : "error",
+      })
+      if (result.ok)
+        await saveSocials(
+          params.tenantId,
+          target.id,
+          socialsFromProfile(result.body)
+        )
+      if (!profile) {
+        summary.errors.push(result.error ?? "No profile returned")
+      } else {
+        await saveProfile(params.tenantId, target.id, profile)
+      }
     }
-    await saveProfile(params.tenantId, target.id, profile)
+    const emails = target.reachReady
+      ? []
+      : await lookup(target, EMAIL_TOOL, emailsFrom)
+    const phones = target.reachReady
+      ? []
+      : await lookup(target, PHONE_TOOL, phonesFrom)
+    if (!target.reachReady)
+      await saveContacts(params.tenantId, target.id, { emails, phones })
     summary.people++
   }
 
@@ -268,5 +440,6 @@ export async function enrichPeople(params: {
     Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker)
   )
   summary.skipped = personIds.length - summary.people
+  await fillReached()
   return summary
 }

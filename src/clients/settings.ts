@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm"
 import { withTenant } from "../db/client"
+import { queryHash } from "../intelligence/context"
+import { queueDefaultScores } from "../jobs/rescore"
 import { isCountryCode, type CountrySettings } from "./countries"
 import { tenantProfiles } from "../db/schema/index"
 import {
@@ -9,7 +11,7 @@ import {
   type SocialSettings,
 } from "./types"
 
-/** Tenant settings, one row in `tenant_profiles`: the default search, the review budget and the social import options. */
+/** Tenant settings, one row in `tenant_profiles`: the offer, the review budget and the social import options. */
 
 const DEFAULT_QUERY = "Founders, CEOs and business owners"
 /** Matches the column default: ten cents of profile fetching per search. */
@@ -47,7 +49,7 @@ async function save(
   })
 }
 
-/** Plain words describing who clients should introduce you to. The search that runs when none is typed. */
+/** What this workspace sells. The ranking finds people who would buy it. */
 export async function getDefaultQuery(tenantId: string): Promise<string> {
   return (await readRow(tenantId))?.defaultQuery ?? DEFAULT_QUERY
 }
@@ -66,11 +68,16 @@ export async function saveSearchSettings(
   tenantId: string,
   input: SearchSettings
 ): Promise<SearchSettings> {
+  const previous = await getDefaultQuery(tenantId)
+  const offer = input.query.trim()
   await save(tenantId, {
-    defaultQuery: input.query,
+    defaultQuery: offer,
     searchBudgetMicro: input.budgetMicro,
   })
-  return input
+  // A new offer is a new search. Clients with a network are rated again in the background.
+  if (queryHash(previous) !== queryHash(offer))
+    await queueDefaultScores(tenantId)
+  return { query: offer, budgetMicro: input.budgetMicro }
 }
 
 export async function getSocialSettings(

@@ -61,6 +61,13 @@ export const llmModel = () => env.OPENROUTER_MODEL
 /** The review agent can use a stronger model; it defaults to the scoring model. */
 const agentModel = () => env.OPENROUTER_AGENT_MODEL || env.OPENROUTER_MODEL
 
+/**
+ * The offer is read once. That one call uses a stronger model when no agent model is set,
+ * because the brief has to infer who would buy. Rating thousands of people stays on the
+ * cheaper model.
+ */
+const briefModel = () => env.OPENROUTER_AGENT_MODEL || "openai/gpt-4o"
+
 const TIMEOUT_MS = 60_000
 
 async function post(body: Record<string, unknown>): Promise<Reply> {
@@ -112,16 +119,20 @@ export const openRouterChat: Chat = ({ messages, tools }) =>
     ...(tools?.length ? { tools, tool_choice: "auto" } : {}),
   })
 
-/** A JSON-mode completion on the scoring model. */
-const openRouterComplete: Complete = async (messages) => {
-  const reply = await post({
-    model: env.OPENROUTER_MODEL,
-    response_format: { type: "json_object" },
-    messages,
-  })
-  if (!reply.content) throw new Error("LLM returned no content")
-  return reply.content
+/** A JSON-mode completion. Scoring uses the cheap model. The offer brief uses a stronger one. */
+function completeWith(model: string): Complete {
+  return async (messages) => {
+    const reply = await post({
+      model,
+      response_format: { type: "json_object" },
+      messages,
+    })
+    if (!reply.content) throw new Error("LLM returned no content")
+    return reply.content
+  }
 }
+
+const openRouterComplete: Complete = completeWith(env.OPENROUTER_MODEL)
 
 const unfence = (content: string) =>
   content.replace(/^```(?:json)?\s*|\s*```$/g, "")
@@ -130,16 +141,26 @@ const unfence = (content: string) =>
 /* Interpret: a search becomes a brief                                 */
 /* ------------------------------------------------------------------ */
 
-const INTERPRET_PROMPT = `You help a company decide who is worth asking for an introduction.
-You get a search written in plain words. Turn it into a short brief that a judge will use to rate many people against it, consistently.
-Read the search for what it means, not just the words: "business owners in marketing" includes a founder of a small agency, and excludes an employee at a large bank.
-Do not invent requirements the search does not imply. Keep every list short.
-Reply with JSON only: {"summary":"one sentence on who this is for","mustHave":["..."],"plus":["..."],"rulesOut":["..."],"whenUnknown":"how to treat people whose facts do not say"}`
+const INTERPRET_PROMPT = `You decide who a company should ask for introductions to, based on what that company sells.
+The user message is their offer: one product, a catalog, or a short note. It may end with a line starting "Focus on:" that narrows the buyers. A short note that only describes people ("founders in marketing") is still valid: treat it as the buyer, with no product list.
+
+Infer the buyer from the situation, not from keywords. Someone who just started a business needs payments even if they never say "payments". A marketplace or creator platform needs payouts. An agency or other B2B service needs invoicing. A high-ticket seller needs customer financing. A company spending to acquire customers needs ads. A brand that works with creators needs performance-based marketing. Read every product for the situation that creates the need.
+
+A person who clearly needs any one product is a match. Do not require them to need every product.
+mustHave lists only what is true of every buyer worth an introduction. For a broad catalog that is often just that they have, or are starting, something they could buy for. Leave it empty if nothing is universal.
+plus lists situations that make the need sharper or more urgent.
+rulesOut lists people who could not buy: no venture of their own, no say in a purchase, or a business the offer cannot serve.
+products lists each distinct thing being sold. For each, name who buys it and up to four situations that reveal the need. Merge products that share a buyer.
+summary is one sentence naming the buyers, not the features.
+offer is one sentence on what is being sold. Leave it empty when the message is only a description of people.
+whenUnknown says how to treat a thin profile: a middling score when the role could go either way, a low score when they are clearly outside it.
+
+Keep every list short. Reply with JSON only: {"summary":"...","offer":"...","products":[{"name":"...","buyer":"...","signals":["..."]}],"mustHave":["..."],"plus":["..."],"rulesOut":["..."],"whenUnknown":"..."}`
 
 /** Write the brief for a search. Throws if the model returns nothing usable. */
 export async function interpretQuery(
   query: string,
-  complete: Complete = openRouterComplete
+  complete: Complete = completeWith(briefModel())
 ): Promise<SearchBrief> {
   const content = await complete([
     { role: "system", content: INTERPRET_PROMPT },
@@ -166,10 +187,11 @@ const BATCH_SIZE = 25
 const CONCURRENCY = 4
 const ATTEMPTS = 2
 
-const SCORE_PROMPT = `You help a company find people worth asking for an introduction.
-You get a search, a brief that says what the search means, and a numbered list of people. Rate how well each person matches from 0 to 100, using only the facts given. 100 is a clear, strong match, 50 is plausible, 0 is clearly not a match. Follow the brief.
-Also say how sure you are: "high" when the facts settle it either way, "low" when a missing fact could change the score (a thin bio, no company, an unclear role).
-Write each reason as one plain sentence of at most 20 words that names the fact it rests on.
+const SCORE_PROMPT = `You help a company find people worth asking for an introduction, because those people may buy what the company sells.
+You get the offer, a brief that says who needs each part of it, and a numbered list of people. Rate how likely each person is to need or buy something in the offer, from 0 to 100, using only the facts given. Infer the need from their situation. 100 means a clear, current reason they would buy. 50 means a plausible situation. 0 means they clearly would not.
+A strong match needs only one product. Do not mark someone down because the facts never name the product. Do mark them down when their role or business cannot use it. Follow the brief, including who it rules out and what to do when the facts do not say.
+Say how sure you are: "high" when the facts settle it, "low" when a missing fact could move the score (a thin bio, no company, an unclear role).
+Write each reason as one plain sentence of at most 20 words. Name the situation and, when the score is above 40, the product it points to.
 Reply with JSON only, one entry per person: {"results":[{"id":1,"score":80,"confidence":"high","reason":"..."}]}`
 
 export function buildMessages(

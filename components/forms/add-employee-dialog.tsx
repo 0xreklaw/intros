@@ -53,8 +53,8 @@ export function AddEmployeeDialog({ clientId }: { clientId: string }) {
           <DialogHeader>
             <DialogTitle>Add an employee</DialogTitle>
             <DialogDescription>
-              Just their name. Find connections looks up their LinkedIn, X and
-              Instagram accounts and reads who they know.
+              Just their name. We look up their accounts and start reading who
+              they know.
             </DialogDescription>
           </DialogHeader>
           <FormField id="emp-name" label="Full name">

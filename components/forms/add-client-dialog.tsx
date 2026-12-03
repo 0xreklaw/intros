@@ -101,7 +101,7 @@ export function AddClientDialog() {
             </DialogTitle>
             <DialogDescription>
               {mode === "company"
-                ? "A company is a client. Open it to see who its people can introduce you to."
+                ? "We add the company and start reading who works there and who they know."
                 : "A person's current company is added with them. Name a company to add them there instead."}
             </DialogDescription>
           </DialogHeader>

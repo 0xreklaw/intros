@@ -159,7 +159,8 @@ const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(4)}`
 
 function systemPrompt(p: ReviewParams, canEnrich: boolean): string {
   return [
-    "You review the best matches for a search before they are shown to a user who wants to ask for introductions.",
+    "You review the best matches before they are shown to a user who wants to ask for introductions.",
+    "The brief says what the user sells and which situation creates a buyer. A person can be a strong match because of that situation, not because they named the product. A strong match needs only one product.",
     "A first pass has scored each candidate from 0 to 100 and said how confident it was. Your job is to find where it is likely wrong or unsure, and fix that.",
     "Use get_person to read the facts behind a score. Trust only facts you are shown; never guess.",
     canEnrich

@@ -1,6 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server"
 import { z } from "zod4"
-import { MAX_SEARCH_BUDGET_MICRO, SOCIAL_PLATFORMS } from "../clients/types"
+import {
+  MAX_OFFER_CHARS,
+  MAX_SEARCH_BUDGET_MICRO,
+  SOCIAL_PLATFORMS,
+} from "../clients/types"
 import { routeApi, type ApiResponse } from "../web/api"
 
 /**
@@ -14,17 +18,17 @@ const INSTRUCTIONS = `Intros finds people your clients can introduce you to.
 
 A client is a company. Start with list_clients.
 
-add_people adds specific people and starts reading who they know. Pass names, or people with an optional company. For a name with no company, the current company is found and added as a client, and the person is added there. A company you name is created when it is not already a client. Pass the whole list in one call. Set start to false to only add them. If a result says queued, poll import_network_status with that clientId and employeeId.
+add_people adds specific people and starts the rest on its own: their network is read, then everyone is rated and the best matches are reviewed. Pass names, or people with an optional company. For a name with no company, the current company is found and added as a client, and the person is added there. A company you name is created when it is not already a client. Pass the whole list in one call. Set start to false to only add them. If a result says queued, the worker is still reading. import_network_status reports that import. You do not need the website open, and you do not need to stay on the call until it finishes.
 
-add_client adds a company by name and website, with no people yet. import_employees then pulls people who work there (this spends money). add_employee adds one person to a client you already have, without starting a lookup.
+add_client adds a company by name and website and immediately starts reading who works there and who they know. add_employee adds one person to a client and starts that read too. Rating and review follow the read.
 
-Each employee needs handles, not URLs, on the networks turned on in settings. Read them from get_client, then set_employee_accounts. Send all three handles: null clears one. import_network then reads who they follow and who follows them. It spends money (it stops around one dollar) and can take a few minutes. If the result says queued, poll import_network_status.
+Each employee needs handles, not URLs, on the networks turned on in settings. Read them from get_client, then set_employee_accounts. Send all three handles: null clears one. import_network then reads who they follow and who follows them. It spends money (it stops around one dollar) and can take a few minutes. If the result says queued, the worker continues, then rates and reviews. import_network_status reports the import.
 
-find_intros rates everyone in those networks against a search such as "founders and business owners in marketing". Omit the query to use the default in settings. Scoring spends money. If pending is above zero or queued is true, call find_intros again with watch true until pending is 0. watch does not start work. Then call it with review true for a closer look at the best matches; that can spend the profile budget from settings.
+find_intros reads the current ranking: who would buy what this workspace sells. The offer is search.query in settings. Omit the query to use that offer, which the worker keeps up to date. Pass a query only to narrow it, such as "agencies". That spends money and runs in the background. If queued is true or pending is above zero, the worker is still going. Call again with watch true to check. watch does not start work. score true asks for another pass. Review of the best matches happens on its own and can spend the profile budget from settings.
 
-get_person reads one match. enrich_people fetches full LinkedIn profiles. It defaults to a dry run that only reports the cost; set dryRun false to fetch.
+enrich_people fills in a connection from find_intros: profile, email, phone and socials, and returns why they match plus how to reach them. It spends money. Set dryRun true only to preview the cost. get_person reads the same person, including that reason and those contacts.
 
-get_settings and update_settings cover the default search, the profile budget, which countries to keep, and which networks to read. They apply to the whole workspace. Read settings before you update them, and send the full value: an update replaces that section.`
+get_settings and update_settings cover the offer, the profile budget, which countries to keep, and which networks to read. They apply to the whole workspace. search.query is what you sell, and changing it rates every client again. Read settings before you update them, and send the full value: an update replaces that section.`
 
 const id = z.uuid()
 
@@ -138,7 +142,8 @@ export function createIntrosServer(): McpServer {
     "add_client",
     {
       title: "Add client",
-      description: "Add a client company. Does not look anyone up yet.",
+      description:
+        "Add a client company by name and website. Starts reading who works there and who they know.",
       inputSchema: z.object({
         name: z.string().trim().min(1).max(200),
         domain: z
@@ -208,7 +213,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Add employee",
       description:
-        "Add one person at a client by name. Does not look up their accounts.",
+        "Add one person at a client by name and start reading who they know.",
       inputSchema: z.object({
         clientId: id,
         name: z.string().trim().min(1).max(200),
@@ -298,7 +303,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Find intros",
       description:
-        "Rate people in this client's networks and rank who to ask for an introduction. Omit query to use the default search. score true spends money and judges anyone not judged yet. review true runs a closer pass on the best matches and can spend the profile budget. If pending is above zero or queued is true, call again with watch true until pending is 0. watch only reports progress and does not start work.",
+        "Read who to ask for an introduction: the people most likely to buy what this workspace sells. This is the same ranking the website shows. Omit query to use the offer in settings. A query narrows that offer, spends money, and runs in the background. score true asks for another pass. If queued is true or pending is above zero, the worker is still going; call again with watch true to check. watch does not start work.",
       inputSchema: z.object({
         clientId: id,
         query: z
@@ -307,17 +312,19 @@ export function createIntrosServer(): McpServer {
           .max(500)
           .optional()
           .describe(
-            'Who you are looking for, such as "founders in marketing". Omit for the default search.'
+            'Optional narrow on the offer, such as "agencies". Omit to rank everyone against what you sell.'
           ),
         score: z
           .boolean()
-          .default(true)
-          .describe("False returns saved ratings only and spends nothing."),
+          .default(false)
+          .describe(
+            "True asks the worker for another pass. False returns the ratings already saved."
+          ),
         review: z
           .boolean()
           .default(false)
           .describe(
-            "Look again at the best matches. Can spend the profile budget."
+            "True asks the worker to look again at the best matches. It already does this after rating. Can spend the profile budget."
           ),
         watch: z
           .boolean()
@@ -328,10 +335,15 @@ export function createIntrosServer(): McpServer {
     },
     async ({ clientId, query, score, review, watch }) => {
       const watching = watch === true
+      const text = query?.trim() || null
+      // A custom question, or an explicit pass, starts a background rating.
+      // A plain read returns the rows the worker has already saved.
+      const start =
+        !watching && (score === true || review === true || text !== null)
       return run("POST", `/api/clients/${clientId}/search`, {
-        query: query || null,
-        score: watching ? false : score !== false,
-        review: watching ? false : review === true,
+        query: text,
+        score: start,
+        review: false,
         watch: watching,
       })
     }
@@ -342,7 +354,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Get person",
       description:
-        "Everything held on one person in a client's network: title, company, bio, experience, and which employees know them. writeBrief asks the model for a short profile when none is saved for the current facts.",
+        "One connection in full: why they match, email, phone, social profiles, title, company and bio. writeBrief asks the model for a short profile when none is saved for the current facts.",
       inputSchema: z.object({
         clientId: id,
         personId: id.describe("Person id from find_intros."),
@@ -361,18 +373,22 @@ export function createIntrosServer(): McpServer {
     {
       title: "Enrich people",
       description:
-        "Fetch full LinkedIn profiles for people from find_intros, about a tenth of a cent each. dryRun defaults to true and only reports who would be fetched and the cost. Set dryRun false to fetch, then find_intros rates them again on the next search.",
+        "Enrich connections from find_intros so you can decide and reach out. Fetches the LinkedIn profile, work email, phone and social profiles, then returns those plus why they match. Spends money. Set dryRun true to preview the cost without fetching.",
       inputSchema: z.object({
         clientId: id,
-        personIds: z.array(id).min(1).max(50),
-        dryRun: z.boolean().default(true),
+        personIds: z
+          .array(id)
+          .min(1)
+          .max(50)
+          .describe("Person ids from find_intros."),
+        dryRun: z.boolean().default(false),
       }),
       annotations: paid,
     },
     async ({ clientId, personIds, dryRun }) =>
       run("POST", `/api/clients/${clientId}/enrich`, {
         personIds,
-        dryRun: dryRun !== false,
+        dryRun: dryRun === true,
       })
   )
 
@@ -381,7 +397,7 @@ export function createIntrosServer(): McpServer {
     {
       title: "Get settings",
       description:
-        "Workspace settings: the default search and profile budget, which networks to read, and which countries to keep or hide.",
+        "Workspace settings: what you sell and the profile budget, which networks to read, and which countries to keep or hide.",
       annotations: readOnly,
     },
     async () => {
@@ -414,11 +430,11 @@ export function createIntrosServer(): McpServer {
     {
       title: "Update settings",
       description:
-        "Replace one settings section. Read get_settings first and send the full section. search.query is the default search. search.budgetMicro is the most one review may spend on profiles, in millionths of a dollar (1000000 is one dollar). social.platforms is which networks to read. social.maxPerList is how many accounts to take from one follower list (10 to 2000). social.mutualOnly keeps only accounts that follow each other. countries.blocked always wins. countries.allowed, when non-empty, keeps only those countries and hides people with no place. Codes are two letters, such as US.",
+        "Replace one settings section. Read get_settings first and send the full section. search.query is what you sell. Changing it rates every client again. search.budgetMicro is the most one review may spend on profiles, in millionths of a dollar (1000000 is one dollar). social.platforms is which networks to read. social.maxPerList is how many accounts to take from one follower list (10 to 2000). social.mutualOnly keeps only accounts that follow each other. countries.blocked always wins. countries.allowed, when non-empty, keeps only those countries and hides people with no place. Codes are two letters, such as US.",
       inputSchema: z.discriminatedUnion("section", [
         z.object({
           section: z.literal("search"),
-          query: z.string().trim().min(1).max(500),
+          query: z.string().trim().min(1).max(MAX_OFFER_CHARS),
           budgetMicro: z.number().int().min(0).max(MAX_SEARCH_BUDGET_MICRO),
         }),
         z.object({

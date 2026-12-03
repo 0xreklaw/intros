@@ -1,17 +1,20 @@
 import { eq } from "drizzle-orm"
 import { findReferrals } from "../clients/finder"
+import { scrapeCompanyNetworks } from "../clients/start-scrape"
 import { importEmployeeNetwork } from "../clients/social"
 import { db } from "../db/client"
 import { tenants } from "../db/schema/index"
 import { scoreAction } from "../jobs/progress"
 import {
   claim,
+  enqueue,
   finish,
   LostClaim,
   releaseStale,
   touch,
   type Job,
 } from "../jobs/queue"
+import { scheduleOutstanding } from "../jobs/schedule"
 import { runMigrations } from "./migrate"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -25,8 +28,13 @@ const SCORE_CONCURRENCY = 8
 /**
  * Drain `jobs`. Run this on Railway (`npm run worker`). The Vercel app only
  * enqueues, because a network read or a few thousand ratings outlive a web
- * request. Scores and edges are saved as they go, so a restart continues.
+ * request. A finished import queues the default rating, which reviews the
+ * best matches before it completes. Scores and edges are saved as they go,
+ * so a restart continues. The website and MCP read those saved rows.
  */
+
+/** How often an idle worker looks for clients that still need a rating. */
+const SWEEP_MS = 20_000
 
 async function slugOf(tenantId: string): Promise<string> {
   const [row] = await db
@@ -103,12 +111,39 @@ async function runImport(job: Job, tenantSlug: string): Promise<void> {
   if (!result.ok) throw new Error(result.message)
 }
 
+/** The default search. Rating runs ahead of other imports still in the queue. */
+async function queueDefaultScore(tenantId: string, clientId: string) {
+  try {
+    await enqueue({
+      tenantId,
+      kind: "score",
+      clientId,
+      query: null,
+    })
+  } catch (err) {
+    console.error("Could not queue rating:", (err as Error).message)
+  }
+}
+
 async function run(job: Job): Promise<void> {
   const beat = heartbeats(job)
   try {
     const tenantSlug = await slugOf(job.tenantId)
     if (job.kind === "score") await runScore(job, tenantSlug)
-    else await runImport(job, tenantSlug)
+    else {
+      try {
+        if (job.kind === "roster")
+          await scrapeCompanyNetworks({
+            tenantId: job.tenantId,
+            tenantSlug,
+            clientId: job.clientId,
+          })
+        else await runImport(job, tenantSlug)
+      } finally {
+        // A partial read still has people worth rating. The score job reviews too.
+        await queueDefaultScore(job.tenantId, job.clientId)
+      }
+    }
     if (beat.lost()) throw new LostClaim()
   } finally {
     beat.stop()
@@ -118,11 +153,20 @@ async function run(job: Job): Promise<void> {
 async function main() {
   await runMigrations()
   console.log("Worker ready.")
+  let sweptAt = 0
   for (;;) {
     try {
       await releaseStale()
       const job = await claim()
       if (!job) {
+        if (Date.now() - sweptAt >= SWEEP_MS) {
+          sweptAt = Date.now()
+          const queued = await scheduleOutstanding()
+          if (queued) {
+            console.log(`queued ${queued} rating${queued === 1 ? "" : "s"}`)
+            continue
+          }
+        }
         await sleep(2000)
         continue
       }

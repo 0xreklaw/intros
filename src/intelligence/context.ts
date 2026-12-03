@@ -13,8 +13,13 @@ export const sha1 = (text: string) =>
 const normalizeQuery = (query: string) =>
   query.trim().replace(/\s+/g, " ").toLowerCase()
 
-/** Identifies a search. Case and spacing do not matter. */
-export const queryHash = (query: string) => sha1(normalizeQuery(query))
+/**
+ * Identifies a search. Case and spacing do not matter.
+ * The version is part of the key so a change in what a search means rates everyone again
+ * instead of reusing a brief written for the old meaning.
+ */
+export const queryHash = (query: string) =>
+  sha1(`offer-2\n${normalizeQuery(query)}`)
 
 /** Identifies what we knew about a person when a score was made. */
 export const factsHash = (facts: ProspectFacts) => sha1(factsText(facts))

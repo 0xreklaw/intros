@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm"
 import { z, ZodError } from "zod"
 import { db } from "../db/client"
 import { addPeople } from "../clients/add-people"
+import { startCompanyScrape, startPersonNetwork } from "../clients/start-scrape"
 import {
   ClientError,
   createClient,
@@ -23,7 +24,11 @@ import {
   saveSearchSettings,
   saveSocialSettings,
 } from "../clients/settings"
-import { MAX_SEARCH_BUDGET_MICRO, SOCIAL_PLATFORMS } from "../clients/types"
+import {
+  MAX_OFFER_CHARS,
+  MAX_SEARCH_BUDGET_MICRO,
+  SOCIAL_PLATFORMS,
+} from "../clients/types"
 import { env } from "../config"
 import { getAppTenant } from "./tenant"
 
@@ -104,7 +109,7 @@ const socialSettingsBody = z.object({
 })
 
 const searchSettingsBody = z.object({
-  query: text(500),
+  query: text(MAX_OFFER_CHARS),
   budgetMicro: z.number().int().min(0).max(MAX_SEARCH_BUDGET_MICRO),
 })
 
@@ -206,7 +211,14 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
       return ok({ clients: await listClients(tenant.id) })
     if (path === "/api/clients" && method === "POST") {
       const body = clientBody.parse(await req.readBody())
-      return ok({ client: await createClient(tenant.id, body) }, 201)
+      const client = await createClient(tenant.id, body)
+      await startCompanyScrape({
+        tenantId: tenant.id,
+        tenantSlug: tenant.slug,
+        clientId: client.id,
+        domain: client.domain,
+      })
+      return ok({ client }, 201)
     }
 
     const employeeRoute = path.match(
@@ -294,7 +306,10 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
       }
       if (sub === "search" && method === "POST") {
         const body = searchBody.parse(await req.readBody())
-        if (env.WORK_QUEUE && (body.score || body.review || body.watch)) {
+        if (env.WORK_QUEUE) {
+          // Opening the page does not start this. A custom search, a retry, or
+          // an agent that asks to rate does. The worker also queues it after
+          // each import and when it finds someone still unread.
           if ((body.score || body.review) && !body.watch) {
             await enqueue({
               tenantId: tenant.id,
@@ -319,6 +334,7 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
           const running = job?.status === "queued" || job?.status === "running"
           return ok({
             ...current,
+            automatic: true,
             queued: running,
             jobAt: job?.at ?? null,
             error:
@@ -340,22 +356,34 @@ export async function routeApi(req: ApiRequest): Promise<ApiResponse> {
       }
       if (sub === "enrich" && method === "POST") {
         const body = enrichBody.parse(await req.readBody())
-        return ok({
-          summary: await enrichPeople({
-            tenantId: tenant.id,
-            tenantSlug: tenant.slug,
-            clientId,
-            personIds: body.personIds,
-            dryRun: body.dryRun,
-          }),
+        const summary = await enrichPeople({
+          tenantId: tenant.id,
+          tenantSlug: tenant.slug,
+          clientId,
+          personIds: body.personIds,
+          dryRun: body.dryRun,
         })
+        // New facts make the old rating stale. The worker rates them again.
+        if (env.WORK_QUEUE && !body.dryRun && summary.people > 0) {
+          await enqueue({
+            tenantId: tenant.id,
+            kind: "score",
+            clientId,
+            query: null,
+          })
+        }
+        return ok({ summary })
       }
       if (sub === "employees" && method === "POST") {
         const body = employeeBody.parse(await req.readBody())
-        return ok(
-          { employee: await createEmployee(tenant.id, clientId, body) },
-          201
-        )
+        const employee = await createEmployee(tenant.id, clientId, body)
+        await startPersonNetwork({
+          tenantId: tenant.id,
+          tenantSlug: tenant.slug,
+          clientId,
+          employeeId: employee.id,
+        })
+        return ok({ employee }, 201)
       }
       if (sub === "import-employees" && method === "POST") {
         // Always 200: the result carries ok/message, so the UI can show treg's reason.

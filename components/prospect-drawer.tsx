@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { ExternalLink } from "lucide-react"
+import { ExternalLink, Mail, Phone } from "lucide-react"
 import { Initials } from "@/components/initials"
 import { PlatformIcon } from "@/components/platform-icon"
 import { Badge } from "@/components/ui/badge"
@@ -15,15 +15,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { api } from "@/lib/api"
-import { RECOMMENDATION_CLASS, pct, tieLabel, usd } from "@/lib/format"
+import { RECOMMENDATION_CLASS, pct, tieLabel } from "@/lib/format"
 import {
   PLATFORM_LABEL,
   type ProspectProfile,
   type ReferralView,
 } from "@/src/clients/types"
-
-/** What one LinkedIn profile costs, shown on the button. */
-const PROFILE_COST_MICRO = 1500
 
 /** How the fit was reached, and how far to trust it. */
 function fitNote(row: ReferralView): string {
@@ -202,6 +199,15 @@ export function ProspectDrawer({
                 </p>
               </Section>
 
+              <Section title="Reach out">
+                <Reach
+                  emails={profile?.emails ?? []}
+                  phones={profile?.phones ?? []}
+                  socials={profile?.profiles ?? row.profiles}
+                  ready={profile?.reachReady ?? false}
+                />
+              </Section>
+
               <Section title="Who can make the intro">
                 <ul className="divide-y divide-border/50 rounded-md border border-border/60">
                   {row.paths.map((p, i) => (
@@ -251,17 +257,19 @@ export function ProspectDrawer({
 
             <div className="flex items-center justify-between gap-3 border-t border-border/50 px-5 py-3">
               <p className="text-xs text-muted-foreground">
-                {row.canEnrich
-                  ? "Fetch their full LinkedIn profile to fill in more."
-                  : row.enriched
-                    ? "Full LinkedIn profile fetched."
-                    : "No LinkedIn profile on file to fetch."}
+                {(profile?.profiles ?? row.profiles).some(
+                  (item) => item.platform === "linkedin"
+                )
+                  ? profile?.reachReady
+                    ? "Profile, email and phone have been looked up."
+                    : "Enrich them for a fuller profile, email, phone and socials."
+                  : "No LinkedIn profile on file, so email and phone can't be looked up."}
               </p>
-              {row.canEnrich ? (
+              {(profile?.profiles ?? row.profiles).some(
+                (item) => item.platform === "linkedin"
+              ) && !profile?.reachReady ? (
                 <Button onClick={fetchMore} disabled={fetching}>
-                  {fetching
-                    ? "Fetching…"
-                    : `Get more detail · ${usd(PROFILE_COST_MICRO)}`}
+                  {fetching ? "Enriching…" : "Enrich"}
                 </Button>
               ) : null}
             </div>
@@ -269,6 +277,73 @@ export function ProspectDrawer({
         ) : null}
       </SheetContent>
     </Sheet>
+  )
+}
+
+function Reach({
+  emails,
+  phones,
+  socials,
+  ready,
+}: {
+  emails: string[]
+  phones: string[]
+  socials: {
+    platform: ReferralView["profiles"][number]["platform"]
+    url: string
+  }[]
+  ready: boolean
+}) {
+  if (!emails.length && !phones.length && !socials.length)
+    return (
+      <p className="text-[13px] text-muted-foreground">
+        {ready
+          ? "No email, phone or social profile came back."
+          : "Enrich them to get an email, a phone number and their profiles."}
+      </p>
+    )
+  return (
+    <ul className="divide-y divide-border/50 rounded-md border border-border/60">
+      {emails.map((email) => (
+        <li key={email}>
+          <a
+            href={`mailto:${email}`}
+            className="flex items-center gap-2 px-3 py-2 text-[13px] hover:bg-muted/40"
+          >
+            <Mail className="size-3.5 text-muted-foreground" />
+            {email}
+          </a>
+        </li>
+      ))}
+      {phones.map((phone) => (
+        <li key={phone}>
+          <a
+            href={`tel:${phone.replace(/\s/g, "")}`}
+            className="flex items-center gap-2 px-3 py-2 text-[13px] hover:bg-muted/40"
+          >
+            <Phone className="size-3.5 text-muted-foreground" />
+            {phone}
+          </a>
+        </li>
+      ))}
+      {socials.map((social) => (
+        <li key={social.url}>
+          <a
+            href={social.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-2 px-3 py-2 text-[13px] hover:bg-muted/40"
+          >
+            <PlatformIcon
+              platform={social.platform}
+              className="size-3.5 rounded-[3px]"
+            />
+            {PLATFORM_LABEL[social.platform]}
+            <ExternalLink className="ml-auto size-3.5 text-muted-foreground" />
+          </a>
+        </li>
+      ))}
+    </ul>
   )
 }
 

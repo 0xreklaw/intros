@@ -10,7 +10,7 @@ import {
 } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 
-export type JobKind = "score" | "import"
+export type JobKind = "score" | "import" | "roster"
 export type JobStatus = "queued" | "running" | "done" | "error"
 
 /**

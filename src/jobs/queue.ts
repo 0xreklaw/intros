@@ -137,7 +137,7 @@ export async function claim(): Promise<Job | null> {
     with next as (
       select id from jobs
       where status = 'queued'
-      order by created_at
+      order by (kind = 'score') desc, created_at
       for update skip locked
       limit 1
     )

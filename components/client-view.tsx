@@ -54,6 +54,58 @@ export function ClientView({
   /** Numbers each search so a slow, older answer can never replace a newer one. */
   const latest = useRef(0)
 
+  /** Watch a rating the worker is already doing. Does not start one, and leaves the search box usable. */
+  async function follow(query: string | null) {
+    const id = ++latest.current
+    setProgress(null)
+    try {
+      let response = await api.search(client.id, query, "watch")
+      let idleSince = Date.now()
+      let lastPending = response.pending
+      let lastJobAt = response.jobAt
+      while (
+        id === latest.current &&
+        response.mode === "llm" &&
+        !response.error &&
+        (response.pending > 0 || response.reviewPending || response.queued)
+      ) {
+        setSearched(response)
+        setCustom(query)
+        setProgress(
+          response.pending > 0
+            ? `Rating people… ${response.pending} to go`
+            : "Reviewing the best matches…"
+        )
+        await new Promise((resolve) => setTimeout(resolve, 4000))
+        const next = await api.search(client.id, query, "watch")
+        const moved =
+          next.pending < lastPending ||
+          (next.jobAt !== null && next.jobAt !== lastJobAt)
+        if (moved) {
+          lastPending = next.pending
+          lastJobAt = next.jobAt
+          idleSince = Date.now()
+        } else if (
+          next.queued &&
+          next.jobAt !== null &&
+          Date.now() - idleSince > 10 * 60 * 1000
+        ) {
+          response = next
+          break
+        }
+        response = next
+      }
+      if (id !== latest.current) return
+      setSearched(response)
+      setCustom(query)
+    } catch (err) {
+      if (id === latest.current)
+        setNotice({ tone: "error", text: (err as Error).message })
+    } finally {
+      if (id === latest.current) setProgress(null)
+    }
+  }
+
   async function run(query: string | null) {
     const id = ++latest.current
     setLoading(true)
@@ -72,10 +124,10 @@ export function ClientView({
       ) {
         setSearched(response)
         setCustom(query)
-        if (response.queued) {
+        if (response.automatic || response.queued) {
           setProgress(
             response.pending > 0
-              ? `Waiting for the worker… ${response.pending} to go`
+              ? `Rating people… ${response.pending} to go`
               : "Reviewing the best matches…"
           )
           await new Promise((resolve) => setTimeout(resolve, 4000))
@@ -87,7 +139,11 @@ export function ClientView({
             lastPending = next.pending
             lastJobAt = next.jobAt
             idleSince = Date.now()
-          } else if (Date.now() - idleSince > 10 * 60 * 1000) {
+          } else if (
+            next.queued &&
+            next.jobAt !== null &&
+            Date.now() - idleSince > 10 * 60 * 1000
+          ) {
             response = next
             break
           }
@@ -103,7 +159,11 @@ export function ClientView({
       if (id !== latest.current) return
       setSearched(response)
       setCustom(query)
-      if ((response.pending > 0 || response.queued) && !response.error)
+      if (
+        !response.automatic &&
+        (response.pending > 0 || response.queued) &&
+        !response.error
+      )
         setNotice({
           tone: "error",
           text: `${response.pending} people could not be read. Search again to retry.`,
@@ -111,6 +171,7 @@ export function ClientView({
 
       // Local runs review in this request. A worker already reviews before it finishes.
       if (
+        !response.automatic &&
         response.mode === "llm" &&
         response.reviewPending &&
         !response.queued &&
@@ -136,15 +197,19 @@ export function ClientView({
     }
   }
 
-  // The server sends fresh data on arrival and after anything changes who is in the networks.
-  // Read whoever it could not read from saved judgements, and redo a search the user had already run,
-  // so the table always matches what is on screen.
+  // The worker rates and reviews whether or not this page is open. Arrival only
+  // follows a job that is already going, so the table updates as rows are saved.
+  // Without a worker, the page itself reads whoever is still unread.
   useEffect(() => {
-    // Starting a fetch is the point of this effect.
-    const unfinished = initial.pending > 0 || initial.reviewPending
+    const unfinished =
+      initial.queued || initial.pending > 0 || initial.reviewPending
     // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (initial.automatic) {
+      if (unfinished || searched !== null) void follow(custom)
+      return
+    }
     if (unfinished || searched !== null) void run(custom)
-    // `run` only closes over the client id and the latest state, so it is not a dependency.
+    // `follow` and `run` only close over the client id, so they are not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial])
 
@@ -268,9 +333,13 @@ export function ClientView({
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-5 py-2">
                   <span className="text-[13px] text-muted-foreground">
-                    {closest
-                      ? `Nobody is a strong match for \u201c${data.query}\u201d. These are the closest.`
-                      : `Best matches for \u201c${data.query}\u201d: ${picks.length} of the ${data.total} people your team knows`}
+                    {data.isDefault
+                      ? closest
+                        ? "Nobody is a strong buyer yet. These are the closest."
+                        : `Best people to sell to: ${picks.length} of the ${data.total} your team knows`
+                      : closest
+                        ? `Nobody is a strong match for \u201c${data.query}\u201d. These are the closest.`
+                        : `Best matches for \u201c${data.query}\u201d: ${picks.length} of the ${data.total} people your team knows`}
                   </span>
                   {topIds.length ? (
                     <Button
@@ -365,7 +434,7 @@ export function ClientView({
                 is shown.
               </Notice>
             ) : null}
-            {loading ? (
+            {loading || progress ? (
               <Notice tone="info">
                 {progress ??
                   `Rating people against \u201c${custom ?? data.query}\u201d…`}

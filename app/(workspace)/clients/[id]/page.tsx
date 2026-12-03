@@ -2,6 +2,8 @@ import { notFound } from "next/navigation"
 import { ClientView } from "@/components/client-view"
 import { findReferrals } from "@/src/clients/finder"
 import { getClientDetail } from "@/src/clients/service"
+import { env } from "@/src/config"
+import { latestJob } from "@/src/jobs/queue"
 import { getAppTenant } from "@/src/web/tenant"
 
 export const dynamic = "force-dynamic"
@@ -20,12 +22,36 @@ export default async function ClientRoute({
   const detail = await getClientDetail(tenant.id, id)
   if (!detail) notFound()
 
-  // Saved judgements only, so the page opens at once. Anything unread is read from the browser.
+  // Saved judgements only, so the page opens at once. The worker rates and
+  // reviews on its own. This request only reports whether that job is active.
   const initial = await findReferrals({
     tenantId: tenant.id,
     tenantSlug: tenant.slug,
     clientId: id,
     score: false,
   })
-  return <ClientView detail={detail} initial={initial} />
+  const job = env.WORK_QUEUE
+    ? await latestJob({
+        tenantId: tenant.id,
+        kind: "score",
+        clientId: id,
+        query: null,
+      })
+    : null
+  const running = job?.status === "queued" || job?.status === "running"
+  return (
+    <ClientView
+      detail={detail}
+      initial={{
+        ...initial,
+        automatic: env.WORK_QUEUE,
+        queued: running,
+        jobAt: job?.at ?? null,
+        error:
+          job?.status === "error"
+            ? (job.error ?? "Rating failed.")
+            : initial.error,
+      }}
+    />
+  )
 }

@@ -1,5 +1,6 @@
 import { hasFacts } from "../intelligence/brief"
 import { queryHash } from "../intelligence/context"
+import { scoredQuery, searchLabel } from "../intelligence/offer"
 import { llmConfigured } from "../intelligence/llm"
 import {
   RECOMMENDATION_LABEL,
@@ -12,6 +13,7 @@ import { reviewTargets, runReview } from "./review"
 import {
   ensureBrief,
   judgeable,
+  loadBrief,
   loadJudgements,
   scoreAndSave,
   type Judged,
@@ -79,9 +81,11 @@ export function findReferrals(params: FindParams): Promise<SearchResponse> {
 
 async function search(params: FindParams): Promise<SearchResponse> {
   const { tenantId } = params
-  const custom = params.query?.trim() || null
-  const query = custom ?? (await getDefaultQuery(tenantId))
-  const qHash = queryHash(query)
+  // A typed search narrows the offer. Scores are kept against the combination, so
+  // editing what you sell rates everyone again and a repeat view only reads.
+  const focus = params.query?.trim() || null
+  const scoredAs = scoredQuery(await getDefaultQuery(tenantId), focus)
+  const qHash = queryHash(scoredAs)
   const available = llmConfigured()
 
   // People in countries that are ruled out are dropped first, so none of them is ever paid for.
@@ -121,10 +125,10 @@ async function search(params: FindParams): Promise<SearchResponse> {
       .slice(0, params.scoreLimit ?? SCORE_LIMIT)
     if (todo.length) {
       try {
-        const brief = await ensureBrief(tenantId, query, qHash)
+        const brief = await ensureBrief(tenantId, scoredAs, qHash)
         const fresh = await scoreAndSave({
           tenantId,
-          query,
+          query: scoredAs,
           qHash,
           brief,
           people: todo,
@@ -146,7 +150,7 @@ async function search(params: FindParams): Promise<SearchResponse> {
         tenantId,
         tenantSlug: params.tenantSlug,
         clientId: params.clientId,
-        query,
+        query: scoredAs,
         qHash,
         pool,
         judged,
@@ -187,14 +191,16 @@ async function search(params: FindParams): Promise<SearchResponse> {
       (a.name ?? "").localeCompare(b.name ?? "")
   )
 
+  const brief = await loadBrief(tenantId, qHash)
   return {
-    query,
-    isDefault: custom === null,
+    query: searchLabel(focus, brief?.summary ?? null),
+    isDefault: focus === null,
     mode: available ? "llm" : "unavailable",
     results: results.slice(0, MAX_RESULTS),
     total: pool.length,
     pending,
     queued: false,
+    automatic: false,
     jobAt: null,
     reviewPending,
     agent,

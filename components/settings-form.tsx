@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { api } from "@/lib/api"
 import {
+  MAX_OFFER_CHARS,
   MAX_SEARCH_BUDGET_MICRO,
   type SearchSettings,
 } from "@/src/clients/types"
@@ -59,18 +60,26 @@ export function SettingsForm({ initial }: { initial: SearchSettings }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Search</CardTitle>
+        <CardTitle>Offer</CardTitle>
       </CardHeader>
       <CardContent>
         <form onSubmit={save} className="grid gap-4">
-          <FormField id="default-search" label="Who are you looking for?">
+          <FormField
+            id="default-search"
+            label="What you sell"
+            hint="The ranking finds people whose situation means they would buy this. A new business needs payments even if they never say payments."
+          >
             <Textarea
               id="default-search"
               required
-              rows={2}
+              rows={16}
+              maxLength={MAX_OFFER_CHARS}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Founders and business owners"
+              placeholder={
+                "Payments\tCheckout for online businesses\tSomeone who just started a company"
+              }
+              className="field-sizing-fixed min-h-80 font-mono text-[12px] leading-5"
             />
           </FormField>
           <FormField id="search-budget" label="Profile budget per search (USD)">
