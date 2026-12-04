@@ -25,16 +25,15 @@ import { NO_FILTERS, applyFilters, type ReferralFilters } from "@/lib/filters"
 import type { ReferralView } from "@/src/clients/types"
 
 /**
- * Ranked people, best first. One line each: who, why, who to ask for the intro, and the
- * verdict. Clicking a row opens the full prospect in a side drawer. `tieHeader` names the
- * "who to ask" column; for one employee's list it reads as how that employee knows them.
+ * Ranked people, best first. One line each: who, the business, what to sell them, why,
+ * who to ask for the intro, and the verdict. Clicking a row opens the full prospect.
  */
 export function ReferralList({
   clientId,
   results,
   dim,
   onRefresh,
-  tieHeader = "Ask for the intro",
+  tieHeader = "Intro",
   limit,
   initialVerdict = "all",
 }: {
@@ -87,10 +86,15 @@ export function ReferralList({
       >
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="w-[30%] md:w-[24%]">Person</TableHead>
+            <TableHead className="w-[22%] md:w-[18%]">Person</TableHead>
+            <TableHead className="hidden w-[22%] md:table-cell">
+              Business
+            </TableHead>
+            <TableHead className="hidden w-[14%] lg:table-cell">
+              Sell them
+            </TableHead>
             <TableHead className="hidden md:table-cell">Why</TableHead>
-            <TableHead className="w-[30%]">{tieHeader}</TableHead>
-            <TableHead className="w-14 text-right">Fit</TableHead>
+            <TableHead className="w-[22%]">{tieHeader}</TableHead>
             <TableHead className="w-32">Verdict</TableHead>
             <TableHead className="w-10" />
           </TableRow>
@@ -121,6 +125,8 @@ function Row({ r, onOpen }: { r: ReferralView; onOpen: () => void }) {
     [r.title, r.company].filter(Boolean).join(" at ") ||
     r.about?.slice(0, 100) ||
     "No details"
+  const business = r.business ?? r.company
+  const sells = r.sells
   const first = r.paths[0]
   const more = r.paths.length - 1
 
@@ -143,11 +149,33 @@ function Row({ r, onOpen }: { r: ReferralView; onOpen: () => void }) {
                 </Badge>
               ) : null}
             </div>
-            <div className="truncate text-xs text-muted-foreground">
-              {headline}
+            <div className="truncate text-xs text-muted-foreground md:hidden">
+              {business ?? headline}
             </div>
           </div>
         </div>
+      </TableCell>
+      <TableCell className="hidden md:table-cell">
+        {business ? (
+          <div className="min-w-0">
+            <div className="truncate font-medium text-foreground">
+              {business}
+            </div>
+            <div
+              className="truncate text-xs text-muted-foreground"
+              title={sells ?? undefined}
+            >
+              {sells ?? "Do not know what they sell."}
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Do not know what they sell.
+          </span>
+        )}
+      </TableCell>
+      <TableCell className="hidden truncate lg:table-cell">
+        {r.product ?? <span className="text-muted-foreground">—</span>}
       </TableCell>
       <TableCell className="hidden truncate md:table-cell" title={r.reason}>
         {r.reason}
@@ -177,26 +205,6 @@ function Row({ r, onOpen }: { r: ReferralView; onOpen: () => void }) {
           </>
         ) : (
           "—"
-        )}
-      </TableCell>
-      <TableCell
-        className="text-right font-medium tabular-nums"
-        title={
-          r.fitSource !== "llm"
-            ? "Not rated yet"
-            : r.confidence === "low"
-              ? "Low confidence: the facts we hold are thin"
-              : undefined
-        }
-      >
-        {r.fitSource !== "llm" ? (
-          <span className="text-muted-foreground">—</span>
-        ) : r.confidence === "low" ? (
-          <span className="text-muted-foreground">
-            ~{Math.round(r.fit * 100)}
-          </span>
-        ) : (
-          Math.round(r.fit * 100)
         )}
       </TableCell>
       <TableCell>

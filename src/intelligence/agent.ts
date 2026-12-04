@@ -32,6 +32,9 @@ interface Judgement {
   score: number
   confidence: "high" | "low"
   reason: string
+  business: string | null
+  sells: string | null
+  product: string | null
 }
 
 export interface AgentHooks {
@@ -101,6 +104,13 @@ const pageArgs = z.object({
   url: z.string().trim().min(1).max(500),
 })
 const enrichArgs = z.object({ refs: refList })
+const optionalField = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((v) => {
+    const t = typeof v === "string" ? v.trim() : ""
+    return t || null
+  })
+
 const submitArgs = z.object({
   entries: z
     .array(
@@ -108,6 +118,9 @@ const submitArgs = z.object({
         ref: z.string(),
         score: z.number().min(0).max(100),
         reason: z.string().trim().min(1).max(300),
+        business: optionalField.optional(),
+        sells: optionalField.optional(),
+        product: optionalField.optional(),
       })
     )
     .max(60),
@@ -158,7 +171,7 @@ function tools(canEnrich: boolean): ToolSpec[] {
       : []),
     fn(
       "submit_ranking",
-      "Finish. Give the final score and reason for every candidate whose score should change or that you re-judged.",
+      "Finish. Give the final score, business, sells, product and reason for every candidate whose score should change or that you re-judged.",
       {
         entries: {
           type: "array",
@@ -168,6 +181,9 @@ function tools(canEnrich: boolean): ToolSpec[] {
               ref: { type: "string" },
               score: { type: "number" },
               reason: { type: "string" },
+              business: { type: "string" },
+              sells: { type: "string" },
+              product: { type: "string" },
             },
             required: ["ref", "score", "reason"],
           },
@@ -182,21 +198,32 @@ function tools(canEnrich: boolean): ToolSpec[] {
 const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(4)}`
 
 function systemPrompt(p: ReviewParams, canEnrich: boolean): string {
+  const names = (p.brief.products ?? [])
+    .map((product) => product.name)
+    .filter(Boolean)
+  const catalog = names.length
+    ? `Product names you may use: ${names.join(", ")}.`
+    : ""
   return [
     "You review the best matches before they are shown to a user who wants to ask for introductions.",
     "The brief says what the user sells, which situation creates a buyer, and which events to watch for. A high-priority event that the facts support is a strong match. Do not treat an event as seen unless the facts show it. A strong match needs only one product.",
-    "A score above 40 must name which product they would buy and the current fact behind it. A founder, a website, or an old job is not enough when you cannot tell what they do now. Score that person 40 or below.",
+    "A score above 40 needs the current venture (business), what it sells from a fact (sells), and one catalog product. A founder, a website, or an old job is not enough when you cannot tell what they sell now. Score that person 40 or below.",
+    "Pick the product that fits their situation. Memberships, communities, courses and info products are Storefronts when that is in the brief. Agencies billing clients are Invoicing. Marketplaces paying people out are Payouts. High-ticket offers they sell themselves are Financing / BNPL. Payments is only when they charge their own customers and no narrower product fits.",
     "If their company already builds or sells what the user sells, score them 15 or below. A payments, banking, or card company is not a buyer of payments. Use what a named company is known for.",
     'A current role or a page you just opened outweighs an older role. An old job is a weak sign of what they need now. A line that starts "What they do now" is the business.',
+    "An employee, closer, VA, consultant, or head of who does not run the venture is not a buyer. An ex-founder now elsewhere is not a buyer.",
     "A first pass has scored each candidate from 0 to 100 and said how confident it was. Your job is to find where it is likely wrong or unsure, and fix that.",
     "Use get_person to read the facts behind a score. Trust only facts you are shown; never guess.",
     "When the facts include a link and you still cannot tell what the business is, call read_page on that link before you decide. Follow shortened links. You may open another page on a site you already read.",
     canEnrich
       ? `When a promising candidate (score about 40 or more) has low confidence and can_enrich is true, fetching their full LinkedIn profile is also worth it. Do not fetch people who are clearly wrong or already confident. You may spend up to ${usd(p.budgetMicro)}; a profile costs about ${usd(p.costPerProfileMicro)}. Ask for the people in one or two calls.`
       : "You cannot fetch a LinkedIn profile. A linked website can still be opened.",
-    "Finish by calling submit_ranking with a score (0 to 100) and a one-sentence reason (at most 25 words) for every candidate whose score should change or that you re-judged. Above 40, name the product and the current fact.",
+    "Finish by calling submit_ranking with score, business, sells, product and a one-sentence reason (at most 25 words, no likely/may/might) for every candidate whose score should change or that you re-judged. Above 40, fill all three fields and name the product in the reason.",
+    catalog,
     `You have ${p.maxSteps ?? MAX_STEPS} turns. Be economical.`,
-  ].join("\n")
+  ]
+    .filter(Boolean)
+    .join("\n")
 }
 
 const row = (ref: string, c: AgentCandidate, j: Judgement) => ({
@@ -219,7 +246,14 @@ export async function reviewCandidates(p: ReviewParams): Promise<ReviewResult> {
   const current = new Map<string, Judgement>(
     order.map((c) => [
       c.id,
-      { score: c.score, confidence: c.confidence, reason: c.reason },
+      {
+        score: c.score,
+        confidence: c.confidence,
+        reason: c.reason,
+        business: null,
+        sells: null,
+        product: null,
+      },
     ])
   )
   const facts = new Map(order.map((c) => [c.id, c.facts]))
@@ -340,6 +374,9 @@ export async function reviewCandidates(p: ReviewParams): Promise<ReviewResult> {
             score: next.score,
             confidence: next.confidence,
             reason: next.reason,
+            business: next.business ?? null,
+            sells: next.sells ?? null,
+            product: next.product ?? null,
           })
           facts.set(id, next.facts)
         }
@@ -372,6 +409,9 @@ export async function reviewCandidates(p: ReviewParams): Promise<ReviewResult> {
           // The agent looked at this person on purpose: it is as sure as it gets.
           confidence: "high",
           reason: e.reason,
+          business: e.business ?? null,
+          sells: e.sells ?? null,
+          product: e.product ?? null,
         })
         touched.add(c.id)
       }

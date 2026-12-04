@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { parseLinkedinProfile, profileDigest } from "./enrich-people"
+import {
+  parseLinkedinProfile,
+  profileDigest,
+  profileIsUseful,
+} from "./enrich-people"
 
 const body = {
   output: {
@@ -27,6 +31,53 @@ test("reads title, company, industry and context from a treg profile", () => {
   assert.equal(p.industry, "Marketing Services")
   assert.equal(p.experience.length, 2)
   assert.deepEqual(p.skills, ["SEO", "Paid social"])
+})
+
+test("reads current_company from the live raw.rows shape", () => {
+  const p = parseLinkedinProfile({
+    output: {
+      headline: "Founder @ brandly",
+      about: "Feel free to reach out for a chat!",
+      location: "London",
+    },
+    raw: {
+      rows: [
+        {
+          about: "Feel free to reach out for a chat!",
+          current_company: "brandly",
+          headline: "Founder @ brandly",
+          location: "London",
+          name: "Joel Manconi",
+        },
+      ],
+    },
+  })!
+  assert.equal(p.company, "brandly")
+  assert.equal(p.headline, "Founder @ brandly")
+  assert.ok(profileIsUseful(p))
+})
+
+test("a company in the headline is used when current_company is empty", () => {
+  const p = parseLinkedinProfile({
+    output: { headline: "Co-Founder | Enhancd", about: "We improve photos." },
+    raw: {
+      rows: [{ current_company: null, headline: "Co-Founder | Enhancd" }],
+    },
+  })!
+  assert.equal(p.company, "Enhancd")
+})
+
+test("login-wall about text is dropped", () => {
+  const p = parseLinkedinProfile({
+    output: {
+      headline: "Founder",
+      about:
+        "you agree to LinkedIn's User Agreement, Privacy Policy, and Cookie Policy. Join to view profile",
+    },
+    raw: { rows: [{ current_company: "Acme" }] },
+  })!
+  assert.equal(p.about, null)
+  assert.equal(p.company, "Acme")
 })
 
 test("the digest leads with the headline and stays short", () => {

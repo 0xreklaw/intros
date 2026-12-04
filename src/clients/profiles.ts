@@ -1,4 +1,5 @@
 import type { ProspectFacts } from "../intelligence/brief"
+import { cleanAbout } from "../intelligence/gate"
 import { list, rec, text } from "./parse"
 import { profileUrl, type ProfileLink, type SocialPlatform } from "./types"
 
@@ -50,7 +51,8 @@ export function prospectFacts(row: {
     location: stored.location ?? text(row.metadata?.location),
     headline: stored.headline,
     // The full about when we have a fetched profile; otherwise the short bio we saved.
-    about: stored.about ?? row.summary,
+    // Login-wall text is dropped so it never reaches the judge.
+    about: cleanAbout(stored.about) ?? cleanAbout(row.summary),
     experience: stored.experience,
     skills: stored.skills,
     sites: storedSites(row.metadata),

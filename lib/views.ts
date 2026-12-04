@@ -40,7 +40,7 @@ export function forEmployee(
     if (!paths.length) continue
     const warmth = paths[0]!.strength
     const score = rankScore(r.fit, warmth)
-    const recommendation = recommend(score, warmth)
+    const recommendation = recommend(r.fit, warmth)
     mine.push({
       ...r,
       paths,

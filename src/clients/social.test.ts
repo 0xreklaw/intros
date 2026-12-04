@@ -22,6 +22,20 @@ test("each network keeps its own cap, and mutuals are what count when asked", ()
   assert.equal(selectAccounts(followers, following, false, 2).length, 2)
 })
 
+test("mutual-only with no overlap can fall back to following via a second pass", () => {
+  const followers = ["a", "b"].map(person)
+  const following = ["c", "d", "e"].map(person)
+  const mutuals = selectAccounts(followers, following, true, 200)
+  assert.equal(mutuals.length, 0)
+  const fallback = selectAccounts(followers, following, false, 200).filter(
+    (link) => link.type === "mutual" || link.type === "following"
+  )
+  assert.deepEqual(
+    fallback.map((link) => link.account.id),
+    ["c", "d", "e"]
+  )
+})
+
 test("one page of followers against a huge total is a sample, so following is kept", () => {
   assert.equal(
     followerSample({ have: 0, page: 45, next: null, total: 120_000 }),

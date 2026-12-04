@@ -7,8 +7,8 @@ import {
 
 export const RELATIONSHIP_LABEL: Record<Relationship, string> = {
   mutual: "Follow each other",
-  follower: "Follower",
-  following: "Following",
+  follower: "Follows them",
+  following: "They follow",
 }
 
 /** Badge colour per recommendation. Uses the shared Badge; only the tint changes. */

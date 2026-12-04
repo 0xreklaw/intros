@@ -17,10 +17,10 @@ const normalizeQuery = (query: string) =>
  * Identifies a search. Case and spacing do not matter.
  * The version is part of the key so a change in what a search means rates everyone again
  * instead of reusing a brief written for the old meaning.
- * offer-3: a match names the product, and a current fact outweighs an older one.
+ * offer-5: infer product from the situation; Ask needs any real path, not only mutuals.
  */
 export const queryHash = (query: string) =>
-  sha1(`offer-3\n${normalizeQuery(query)}`)
+  sha1(`offer-5\n${normalizeQuery(query)}`)
 
 /** Identifies what we knew about a person when a score was made. */
 export const factsHash = (facts: ProspectFacts) => sha1(factsText(facts))

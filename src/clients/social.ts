@@ -586,12 +586,24 @@ async function readTwoWay(
     }
   }
 
-  const links = selectAccounts(
+  // Mutual-only with no overlap (or a followers list that never arrived) used to
+  // save nothing, so Instagram looked empty even after a full following import.
+  // Fall back to who they follow so the network still appears.
+  let picked = selectAccounts(
     followers,
     following,
     mutualsOnly(),
     run.maxPerList
-  ).map((link) => ({ ...link, strength: strengthOf(link.type) }))
+  )
+  if (mutualOnly && picked.length === 0 && following.length > 0) {
+    picked = selectAccounts(followers, following, false, run.maxPerList).filter(
+      (link) => link.type === "mutual" || link.type === "following"
+    )
+  }
+  const links = picked.map((link) => ({
+    ...link,
+    strength: strengthOf(link.type),
+  }))
   if (!links.length && failure)
     return { links: [], error: failure, sampled: false }
   return { links, error: null, sampled: followersAreSample }

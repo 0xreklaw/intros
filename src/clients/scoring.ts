@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm"
 import { withTenant } from "../db/client"
 import { fitScores, searchBriefs } from "../db/schema/index"
 import { factsText, hasFacts } from "../intelligence/brief"
+import { gateScore } from "../intelligence/gate"
 import {
   interpretQuery,
   llmModel,
@@ -94,6 +95,9 @@ export async function loadJudgements(
         score: r.score,
         confidence: r.confidence,
         reason: r.reason,
+        business: r.business,
+        sells: r.sells,
+        product: r.product,
         source: r.source,
         factsHash: r.contextHash,
       },
@@ -120,6 +124,9 @@ export async function saveJudgements(
           score: judged.score,
           confidence: judged.confidence,
           reason: judged.reason,
+          business: judged.business,
+          sells: judged.sells,
+          product: judged.product,
           source: judged.source,
           model: llmModel(),
         }))
@@ -131,6 +138,9 @@ export async function saveJudgements(
           score: sql`excluded.score`,
           confidence: sql`excluded.confidence`,
           reason: sql`excluded.reason`,
+          business: sql`excluded.business`,
+          sells: sql`excluded.sells`,
+          product: sql`excluded.product`,
           source: sql`excluded.source`,
           model: sql`excluded.model`,
           createdAt: sql`now()`,
@@ -167,7 +177,10 @@ export async function scoreAndSave(params: {
   const rows = params.people.flatMap((person, i) => {
     const s = scores[i]
     if (!s) return []
-    const judged: Judged = { ...s, source: "llm" }
+    const judged: Judged = {
+      ...gateScore(s, person.facts, params.brief),
+      source: "llm",
+    }
     out.set(person.id, judged)
     return [{ person, judged }]
   })

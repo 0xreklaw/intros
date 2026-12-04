@@ -9,6 +9,7 @@ import {
 import type { ProspectFacts } from "../intelligence/brief"
 import { factsHash } from "../intelligence/context"
 import { storedCountry } from "./country-filter"
+import { hasEnrichedProfile } from "./enrich-people"
 import { profileLinks, prospectFacts } from "./profiles"
 import { assertClient } from "./service"
 import { SOCIAL_PLATFORMS, type ProfileLink, type ReferralPath } from "./types"
@@ -149,7 +150,7 @@ export async function loadPool(
         id: r.id,
         facts,
         factsHash: factsHash(facts),
-        enriched: Boolean(r.metadata?.enrichedAt),
+        enriched: hasEnrichedProfile(r.metadata),
         country: storedCountry(r.metadata),
         paths: (pathsBy.get(r.id) ?? []).sort(
           (a, b) => b.strength - a.strength

@@ -15,6 +15,7 @@ import {
   reachReady,
   storedContacts,
 } from "./contacts"
+import { cleanAbout, isWallText } from "../intelligence/gate"
 import { linksIn } from "./pages"
 import { list, rec, text } from "./parse"
 import { readPersonPage } from "./read-page"
@@ -51,19 +52,28 @@ export interface LinkedinProfile {
   skills: string[]
 }
 
-/** Read the fields we use from treg's LinkedIn profile response (`output` summary plus `raw`). */
-export function parseLinkedinProfile(body: unknown): LinkedinProfile | null {
-  const root = rec(body)
-  const out = rec(root?.output)
-  const raw = rec(root?.raw)
-  if (!out && !raw) return null
+/** Company name buried in a headline such as "Founder @ Acme" or "CEO at Acme | …". */
+function companyFromHeadline(headline: string | null): string | null {
+  if (!headline) return null
+  const at = headline.match(
+    /\b(?:founder|co-?founder|ceo|owner|cto|coo)\b[^@|]{0,40}[@|/]\s*([^|·•\n]+)/i
+  )
+  if (at?.[1]) {
+    const name = at[1].replace(/\s+/g, " ").trim()
+    if (name && !/^https?:/i.test(name)) return name.slice(0, 120)
+  }
+  const atWord = headline.match(/\bat\s+([A-Z][\w.&'’ -]{1,60})/)
+  if (atWord?.[1]) return atWord[1].replace(/\s+/g, " ").trim().slice(0, 120)
+  return null
+}
 
-  const experience = list(raw?.experiences).flatMap((e) => {
-    const company = text(e.name)
+function experienceFrom(raw: Record<string, unknown> | null) {
+  return list(raw?.experiences ?? raw?.experience).flatMap((e) => {
+    const company = text(e.name) ?? text(e.company) ?? text(e.companyName)
     return company
       ? [
           {
-            title: text(e.jobTitle),
+            title: text(e.jobTitle) ?? text(e.title),
             company,
             period:
               text(e.dateRange) ?? text(e.duration) ?? text(e.period) ?? null,
@@ -71,16 +81,94 @@ export function parseLinkedinProfile(body: unknown): LinkedinProfile | null {
         ]
       : []
   })
+}
+
+/**
+ * Read the fields we use from treg's LinkedIn profile response.
+ * Live payloads put the person in `output` and again in `raw.rows[0]` (current_company,
+ * headline, about). Older fixtures used `raw.experiences` / `raw.companyName`.
+ */
+export function parseLinkedinProfile(body: unknown): LinkedinProfile | null {
+  const root = rec(body)
+  const out = rec(root?.output)
+  const raw = rec(root?.raw)
+  const row = list(raw?.rows)
+    .map((item) => rec(item))
+    .find(Boolean) as Record<string, unknown> | undefined
+  if (!out && !raw && !row) return null
+
+  const experience = experienceFrom(raw).length
+    ? experienceFrom(raw)
+    : experienceFrom(row ?? null)
+
+  const headline =
+    text(out?.headline) ?? text(row?.headline) ?? text(raw?.title)
+  const about = cleanAbout(
+    text(out?.about) ?? text(row?.about) ?? text(raw?.description)
+  )
+  const company =
+    text(row?.current_company) ??
+    text(raw?.companyName) ??
+    text(out?.company) ??
+    experience[0]?.company ??
+    companyFromHeadline(headline)
+
+  const title =
+    text(raw?.jobTitle) ??
+    text(row?.title) ??
+    experience[0]?.title ??
+    (headline && !company ? headline : null)
+
   return {
-    headline: text(out?.headline) ?? text(raw?.title),
-    title: text(raw?.jobTitle) ?? experience[0]?.title ?? null,
-    company: text(raw?.companyName) ?? experience[0]?.company ?? null,
-    industry: text(raw?.industry),
-    about: text(out?.about) ?? text(raw?.description),
-    location: text(out?.location) ?? text(raw?.location),
+    headline,
+    title,
+    company,
+    industry: text(raw?.industry) ?? text(row?.industry),
+    about,
+    location: text(out?.location) ?? text(row?.location) ?? text(raw?.location),
     experience,
-    skills: list(raw?.skills).flatMap((s) => text(s.name) ?? []),
+    skills: list(raw?.skills ?? row?.skills).flatMap(
+      (s) => text(s.name) ?? text(s) ?? []
+    ),
   }
+}
+
+/** True when a saved profile has enough to score: a company or experience, or a real about. */
+export function profileIsUseful(profile: LinkedinProfile): boolean {
+  if (profile.company) return true
+  if (profile.experience.length) return true
+  if (profile.about && !isWallText(profile.about)) return true
+  return false
+}
+
+/** Whether this person has a useful LinkedIn profile on file. */
+export function hasEnrichedProfile(
+  metadata: Record<string, unknown> | null | undefined
+): boolean {
+  if (!metadata?.enrichedAt) return false
+  const stored = rec(metadata.profile)
+  if (!stored) return false
+  return profileIsUseful({
+    headline: text(stored.headline),
+    title: text(stored.title),
+    company: text(stored.company),
+    industry: text(stored.industry),
+    about: text(stored.about),
+    location: text(stored.location),
+    experience: list(stored.experience).flatMap((e) => {
+      const company = text(e.company)
+      return company
+        ? [
+            {
+              title: text(e.title),
+              company,
+              period: text(e.period),
+            },
+          ]
+        : []
+    }),
+    skills: [],
+  })
 }
 
 /** The short text the fit score reads. Headline first, then the rest in order of usefulness. */
@@ -197,7 +285,7 @@ async function loadTargets(
         name: r.name,
         domain: r.domain,
         linkedinUrl: urlBy.get(r.id) ?? null,
-        enriched: Boolean(r.metadata?.enrichedAt),
+        enriched: hasEnrichedProfile(r.metadata),
         emails: saved.emails,
         phones: saved.phones,
         links: unreadLinks(r.summary, r.metadata),
@@ -237,6 +325,7 @@ async function saveProfile(
           )
     }
 
+    const useful = profileIsUseful(profile)
     await db
       .update(people)
       .set({
@@ -244,7 +333,9 @@ async function saveProfile(
         summary: profileDigest(profile) || current.summary,
         companyId,
         metadata: mergeJson(people.metadata, {
-          enrichedAt: new Date().toISOString(),
+          // Only mark enriched when the profile has a company, experience or about.
+          // A thin fetch stays open for one more try on the next review.
+          ...(useful ? { enrichedAt: new Date().toISOString() } : {}),
           location: profile.location,
           // Everything parsed, kept in full so the prospect view can show it all.
           profile,

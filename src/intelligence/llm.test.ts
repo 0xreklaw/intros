@@ -45,6 +45,9 @@ test("parseScores maps ids to zero-based cards and clamps scores and drops bad e
     score: 80,
     confidence: "low",
     reason: "ok",
+    business: null,
+    sells: null,
+    product: null,
   })
   assert.equal(out.get(1)?.score, 100)
   assert.equal(out.size, 2)

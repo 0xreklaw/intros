@@ -200,6 +200,10 @@ export function ProspectDrawer({
                 </p>
               </Section>
 
+              <Section title="Sell them">
+                <SellThem row={row} />
+              </Section>
+
               <Section title="Reach out">
                 <Reach
                   emails={profile?.emails ?? []}
@@ -278,6 +282,52 @@ export function ProspectDrawer({
         ) : null}
       </SheetContent>
     </Sheet>
+  )
+}
+
+function SellThem({ row }: { row: ReferralView }) {
+  const business = row.business ?? row.company
+  const intro = row.paths[0]
+  const line =
+    intro && business
+      ? `Ask ${intro.employeeName ?? "them"} to introduce you to ${row.name ?? "this person"}, who runs ${business}.`
+      : intro
+        ? `Ask ${intro.employeeName ?? "them"} to introduce you to ${row.name ?? "this person"}.`
+        : null
+  return (
+    <div className="space-y-3">
+      <dl className="divide-y divide-border/50 rounded-md border border-border/60">
+        <div className="grid grid-cols-[6.5rem_1fr] gap-3 px-3 py-2 text-[13px]">
+          <dt className="text-xs text-muted-foreground">Product</dt>
+          <dd className="min-w-0 font-medium">
+            {row.product ?? (
+              <span className="font-normal text-muted-foreground">—</span>
+            )}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[6.5rem_1fr] gap-3 px-3 py-2 text-[13px]">
+          <dt className="text-xs text-muted-foreground">They sell</dt>
+          <dd className="min-w-0">
+            {row.sells ?? (
+              <span className="text-muted-foreground">
+                Do not know what they sell.
+              </span>
+            )}
+          </dd>
+        </div>
+        {business ? (
+          <div className="grid grid-cols-[6.5rem_1fr] gap-3 px-3 py-2 text-[13px]">
+            <dt className="text-xs text-muted-foreground">Business</dt>
+            <dd className="min-w-0">{business}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {line ? (
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {line}
+        </p>
+      ) : null}
+    </div>
   )
 }
 

@@ -35,6 +35,12 @@ export const fitScores = pgTable(
       .notNull()
       .default("low"),
     reason: text("reason").notNull(),
+    /** The current venture named when scoring. */
+    business: text("business"),
+    /** What that venture sells, taken from a fact. */
+    sells: text("sells"),
+    /** Catalog product they would buy, when the score is strong. */
+    product: text("product"),
     /** Who set the score: the first read of everyone ("llm") or the review agent ("agent"). */
     source: text("source").$type<"llm" | "agent">().notNull().default("llm"),
     model: text("model").notNull(),

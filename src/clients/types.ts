@@ -125,6 +125,12 @@ export interface ReferralView {
   confidence: "high" | "low" | null
   /** One sentence on why they match, or why not. */
   reason: string
+  /** The current venture, when known. */
+  business: string | null
+  /** What that venture sells, from a fact. */
+  sells: string | null
+  /** Catalog product to sell them, when the match is strong. */
+  product: string | null
   /** The review agent looked at this person in depth. */
   agentReviewed: boolean
   /** 0 to 1: how close the closest tie is. */

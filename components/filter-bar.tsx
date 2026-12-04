@@ -25,8 +25,8 @@ const NETWORKS: Option[] = [
 const CONNECTIONS: Option[] = [
   { value: "all", label: "Any connection" },
   { value: "mutual", label: "Follow each other" },
-  { value: "follower", label: "Follower" },
-  { value: "following", label: "Following" },
+  { value: "follower", label: "Follows them" },
+  { value: "following", label: "They follow" },
 ]
 
 const FITS: Option[] = [

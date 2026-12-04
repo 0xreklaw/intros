@@ -218,7 +218,7 @@ function view(
   const warmth = warmthOf(p)
   const fit = j ? j.score / 100 : 0
   const score = rankScore(fit, warmth)
-  const recommendation = recommend(score, warmth)
+  const recommendation = recommend(fit, warmth)
   const limitedInfo = !hasFacts(p.facts)
   return {
     personId: p.id,
@@ -237,6 +237,9 @@ function view(
         : limitedInfo
           ? "Nothing is known about this person yet."
           : "Not read yet.",
+    business: j?.business ?? p.facts.company,
+    sells: j?.sells ?? null,
+    product: j?.product ?? null,
     agentReviewed: j?.source === "agent",
     warmth,
     score,

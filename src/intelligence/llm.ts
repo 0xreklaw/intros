@@ -144,15 +144,15 @@ const unfence = (content: string) =>
 const INTERPRET_PROMPT = `You decide who a company should ask for introductions to, based on what that company sells.
 The user message is their offer: one product, a catalog, or a short note. It may include a section "Signals to watch for:" listing events they care about, often with a priority such as 10/10. It may end with a line starting "Focus on:" that narrows the buyers. A short note that only describes people ("founders in marketing") is still valid: treat it as the buyer, with no product list.
 
-Put the highest-priority signals first in plus, shortened to the event itself. A signal counts only when a person's own facts show it. A source named next to a signal (a website, a registry, a launch site, a community) describes where that event might appear. It is not a feed we read. Keep the event, drop the source.
+Put the highest-priority signals first in plus, shortened to the event itself. A signal counts only when a person's own facts show it. A source named next to a signal (a website, a registry, a launch site, a community) describes where that event might appear. It is not a feed we read. Keep the event, drop the source. Do not put those events on a product's signals list as if they were already seen; product signals are situations visible on a person's own profile.
 
-Infer the buyer from the situation, not from keywords. Someone who just started a business needs payments even if they never say "payments". A marketplace or creator platform needs payouts. An agency or other B2B service needs invoicing. A high-ticket seller needs customer financing. A company spending to acquire customers needs ads. A brand that works with creators needs performance-based marketing. Read every product for the situation that creates the need.
+Infer the buyer from the situation, not from keywords. Attach each product only to its own buyer. A membership, community, course, or info product is Storefronts. An agency or B2B service billing clients is Invoicing. A marketplace or creator platform that pays people out is Payouts. A high-ticket offer they sell themselves is Financing / BNPL. A brand that pays creators is Content Rewards. Payments is only for a business that charges its own customers when no narrower product fits. Someone who just started a business may need Payments even if they never say "payments". Read every product for the situation that creates the need.
 
 A person who clearly needs any one product is a match. Do not require them to need every product.
 mustHave lists only what is true of every buyer worth an introduction. For a broad catalog that is often just that they have, or are starting, something they could buy for. Leave it empty if nothing is universal.
 plus lists situations that make the need sharper or more urgent.
-rulesOut lists people who could not buy: no venture of their own, no say in a purchase, a business the offer cannot serve, or a company that already builds or sells the same kind of product. A competitor is not a buyer. A payments, banking, card, or checkout company does not buy payments. Someone who merely works in that category is ruled out too.
-products lists each distinct thing being sold. For each, name who buys it and up to four situations that reveal the need. Merge products that share a buyer.
+rulesOut lists people who could not buy: no venture of their own, no say in a purchase, a business the offer cannot serve, or a company that already builds or sells the same kind of product. A competitor is not a buyer. A payments, banking, card, or checkout company does not buy payments. Someone who merely works in that category is ruled out too. An employee, closer, VA, or consultant working for someone else's offer is ruled out.
+products lists each distinct thing being sold. For each, name who buys it and up to four situations that reveal the need on that person's own facts. Merge products that share a buyer.
 summary is one sentence naming the buyers, not the features.
 offer is one sentence on what is being sold. Leave it empty when the message is only a description of people.
 whenUnknown says how to treat a thin profile: a middling score when the role could go either way, a low score when they are clearly outside it.
@@ -183,6 +183,12 @@ export interface CardScore {
   /** How sure the judge is, given the facts it had. */
   confidence: "high" | "low"
   reason: string
+  /** The current venture, when the model named one. */
+  business: string | null
+  /** What that venture sells, from a fact. */
+  sells: string | null
+  /** One product from the offer brief. */
+  product: string | null
 }
 
 const BATCH_SIZE = 25
@@ -190,13 +196,14 @@ const CONCURRENCY = 4
 const ATTEMPTS = 2
 
 const SCORE_PROMPT = `You help a company find people worth asking for an introduction, because those people may buy what the company sells.
-You get the offer, a brief that says who needs each part of it, and a numbered list of people. Rate how likely each person is to need or buy something in the offer, from 0 to 100, using only the facts given. Infer the need from their situation. 100 means a clear, current reason they would buy. 50 means a plausible situation. 0 means they clearly would not.
-A current role, a current offer, or a line starting "What they do now" outweighs an older role. A past job is a weak sign of what they need now. When someone has more than one current venture, use the one that matches the strongest signal in the brief and name that venture. Being a founder, having a website, or working at a company is not a strong match when the facts do not say what they sell or are starting: stay at 40 or below.
-A strong match needs only one product. Do not mark someone down because the facts never name the product. Do mark them down when their role or business cannot use it. When the brief lists signals, a fact that shows a high-priority one raises the score. Do not award a signal the facts do not show. Follow the brief, including who it rules out and what to do when the facts do not say.
-If their current company already builds or sells the same kind of product, they are a competitor or already have it. Score them 15 or below and say what their company does. Use what a named company is known for. A bank, a card issuer, a checkout company, or another payments company does not need payments, cards, or payouts sold to it. Working at a fintech, running an app, or being a founder is not itself a reason to buy.
+You get the offer, a brief that says who needs each part of it, and a numbered list of people. Rate how likely each person is to need or buy something in the offer, from 0 to 100, using only the facts given. Infer the need from their situation. 100 means a clear, current reason they would buy. 70 means a named venture with a clear offer. 40 means the facts do not settle what they sell. 0 means they clearly would not buy.
+A current role, a current offer, or a line starting "What they do now" outweighs an older role. A past job is a weak sign of what they need now. When someone has more than one current venture, use the one that matches the strongest signal in the brief and name that venture.
+A bio or title that names a venture they run is enough to score above 40. Examples that are strong matches: "Founder - Nu Reach Media", "CEO - Brello Health", "Partner at a 7-figure agency", "building @acme", "Owner @shop". Do not reply "missing clear indication" when the bio already names the business. Only stay at 40 or below when there is truly no venture and no offer in the facts.
+A strong match needs only one product. Pick the product that fits their situation, not a default. A membership, community, course, newsletter or info product is Storefronts when that is in the brief. An agency, growth partner or B2B service billing clients is Invoicing. A marketplace or creator platform paying people out is Payouts. A high-ticket offer they sell themselves is Financing / BNPL. Ecommerce, DTC, Shopify or Amazon brands are Payments. Payments is the fallback when they charge their own customers and no narrower product fits.
+If their current company already builds or sells the same kind of product, they are a competitor or already have it. Score them 15 or below and say what their company does. Use what a named company is known for. A bank, a card issuer, a checkout company, or another payments company does not need payments, cards, or payouts sold to it. An employee, closer or VA who does not run the venture is not a buyer: stay at 40 or below.
 Say how sure you are: "high" when the facts settle what they do now, "low" when a missing fact could move the score (a thin bio, a link you have not read, no company, an unclear role).
-Write each reason as one plain sentence of at most 25 words. Above 40, include the product's name exactly as written in the brief and the current venture (the site or company), not only that they are a founder. Below that, say what is missing.
-Reply with JSON only, one entry per person: {"results":[{"id":1,"score":80,"confidence":"high","reason":"..."}]}`
+For each person fill business (the current venture, or ""), sells (what that venture sells from a fact, or ""), product (one product name exactly as written in the brief, or ""), and reason (one plain sentence of at most 25 words, with no "likely", "may", or "might"). Above 40, business, sells and product must all be filled, and the reason must name the product and the venture. Below that, say what is missing in plain words.
+Reply with JSON only, one entry per person: {"results":[{"id":1,"score":80,"confidence":"high","business":"...","sells":"...","product":"...","reason":"..."}]}`
 
 export function buildMessages(
   query: string,
@@ -226,6 +233,13 @@ export function buildMessages(
   ]
 }
 
+const optionalText = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((v) => {
+    const t = typeof v === "string" ? v.trim() : ""
+    return t || null
+  })
+
 const entrySchema = z.object({
   id: z.coerce.number().int(),
   // A missing or null score must be rejected, not read as 0.
@@ -234,6 +248,9 @@ const entrySchema = z.object({
     .transform((n) => Math.min(100, Math.max(0, n))),
   confidence: z.enum(["high", "low"]).catch("low"),
   reason: z.string().trim().min(1).max(300),
+  business: optionalText.catch(null),
+  sells: optionalText.catch(null),
+  product: optionalText.catch(null),
 })
 
 /** Map card index (0-based) to its score. Entries that are out of range or malformed are dropped. */
@@ -259,6 +276,9 @@ export function parseScores(
         score: Math.round(r.data.score),
         confidence: r.data.confidence,
         reason: r.data.reason,
+        business: r.data.business,
+        sells: r.data.sells,
+        product: r.data.product,
       })
   }
   return out

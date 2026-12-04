@@ -60,6 +60,9 @@ function hooks(over: Partial<AgentHooks> = {}) {
             score: 90,
             confidence: "high" as const,
             reason: "profile",
+            business: null,
+            sells: null,
+            product: null,
             facts: `full ${id}`,
           },
         ])

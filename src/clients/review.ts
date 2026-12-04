@@ -1,4 +1,5 @@
 import { factsText } from "../intelligence/brief"
+import { gateScore } from "../intelligence/gate"
 import {
   reviewCandidates,
   type AgentCandidate,
@@ -8,6 +9,7 @@ import { openRouterChat, rejectCompetitors } from "../intelligence/llm"
 import { tregConfigured } from "../enrichment/index"
 import { rankScore } from "../intelligence/verdict"
 import { ESTIMATE_PER_PROFILE_MICRO, enrichPeople } from "./enrich-people"
+import { linksIn } from "./pages"
 import { readPersonPage } from "./read-page"
 import { loadPool, warmthOf, type PoolPerson } from "./pool"
 import {
@@ -28,6 +30,8 @@ import type { AgentActivity } from "./types"
 const REVIEW_SIZE = 40
 /** Below this (0 to 100) a person is not close enough to be worth a second look. */
 const MIN_REVIEW_SCORE = 30
+/** Most unread bio links opened for one person before the agent runs. */
+const LINKS_PER_PERSON = 2
 
 /**
  * The best matches by final rank that the agent has not yet looked at. Empty means nothing
@@ -59,6 +63,71 @@ const introducers = (p: PoolPerson) =>
     )
     .join("; ")
 
+/** Unread website links on a person, from their bio and about. */
+function unreadLinks(p: PoolPerson): string[] {
+  const opened = new Set(
+    (p.facts.sites ?? []).flatMap((site) => {
+      try {
+        return [new URL(site.url).hostname.toLowerCase().replace(/^www\./, "")]
+      } catch {
+        return []
+      }
+    })
+  )
+  const text = [p.facts.about, p.facts.headline, factsText(p.facts)]
+    .filter(Boolean)
+    .join("\n")
+  return linksIn(text)
+    .filter((url) => {
+      try {
+        const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "")
+        return !opened.has(host)
+      } catch {
+        return false
+      }
+    })
+    .slice(0, LINKS_PER_PERSON)
+}
+
+async function dropCompetitors(params: {
+  query: string
+  brief: Awaited<ReturnType<typeof ensureBrief>>
+  people: PoolPerson[]
+  judged: Map<string, Judged>
+}): Promise<{
+  kept: PoolPerson[]
+  rejected: { person: PoolPerson; judged: Judged }[]
+}> {
+  const rejected: { person: PoolPerson; judged: Judged }[] = []
+  if (!params.people.length) return { kept: [], rejected }
+  try {
+    const decisions = await rejectCompetitors({
+      query: params.query,
+      brief: params.brief,
+      cards: params.people.map((p) => factsText(p.facts)),
+    })
+    const kept: PoolPerson[] = []
+    params.people.forEach((person, i) => {
+      const no = decisions[i]
+      if (!no) {
+        kept.push(person)
+        return
+      }
+      rejected.push({
+        person,
+        judged: {
+          ...gateScore(no, person.facts, params.brief),
+          source: "agent",
+        },
+      })
+    })
+    return { kept, rejected }
+  } catch (err) {
+    console.error("Could not check for competitors:", (err as Error).message)
+    return { kept: params.people, rejected }
+  }
+}
+
 export async function runReview(params: {
   tenantId: string
   tenantSlug: string
@@ -83,7 +152,47 @@ export async function runReview(params: {
     ? (await getSearchSettings(params.tenantId)).budgetMicro
     : 0
 
-  const candidates: AgentCandidate[] = targets.map((p) => {
+  // Open unread bio links in code before the agent runs, so "Founder @ t.co/…" becomes
+  // what the site sells. Then rescore anyone whose facts changed.
+  const pageIds = new Set<string>()
+  for (const person of targets) {
+    for (const url of unreadLinks(person)) {
+      const result = await readPersonPage({
+        tenantId: params.tenantId,
+        personId: person.id,
+        url,
+      })
+      if (!("error" in result)) pageIds.add(person.id)
+    }
+  }
+
+  let working = targets
+  if (pageIds.size) {
+    const fresh = await loadPool(params.tenantId, params.clientId, [...pageIds])
+    const scored = await scoreAndSave({
+      tenantId: params.tenantId,
+      query: params.query,
+      qHash: params.qHash,
+      brief,
+      people: fresh,
+    })
+    for (const person of fresh) {
+      const j = scored.get(person.id)
+      if (j) params.judged.set(person.id, j)
+    }
+    const byId = new Map(fresh.map((p) => [p.id, p]))
+    working = targets.map((p) => byId.get(p.id) ?? p)
+  }
+
+  // Drop competitors after pages are opened, so the company on the site is in the facts.
+  const { kept: afterReject, rejected } = await dropCompetitors({
+    query: params.query,
+    brief,
+    people: working,
+    judged: params.judged,
+  })
+
+  const candidates: AgentCandidate[] = afterReject.map((p) => {
     const j = params.judged.get(p.id)!
     return {
       id: p.id,
@@ -97,35 +206,8 @@ export async function runReview(params: {
     }
   })
 
-  // A cheap score treats a related company as a buyer. A stronger model drops the ones
-  // that already sell the same thing, and those scores are not left for the agent to raise.
-  let kept = candidates
-  const rejected: { person: PoolPerson; judged: Judged }[] = []
-  try {
-    const decisions = await rejectCompetitors({
-      query: params.query,
-      brief,
-      cards: candidates.map((c) => c.facts),
-    })
-    const still: AgentCandidate[] = []
-    candidates.forEach((c, i) => {
-      const no = decisions[i]
-      if (!no) {
-        still.push(c)
-        return
-      }
-      rejected.push({
-        person: targets[i]!,
-        judged: { ...no, source: "agent" },
-      })
-    })
-    kept = still
-  } catch (err) {
-    console.error("Could not check for competitors:", (err as Error).message)
-  }
-
   const fetchedIds = new Set<string>()
-  const pageIds = new Set<string>()
+  const agentPageIds = new Set<string>()
   const hooks: AgentHooks = {
     enrich: async (ids) => {
       const summary = await enrichPeople({
@@ -134,7 +216,6 @@ export async function runReview(params: {
         clientId: params.clientId,
         personIds: ids,
       })
-      // Who was really fetched: those now marked as enriched.
       const after = await loadPool(params.tenantId, params.clientId, ids)
       const fetched = after.filter((p) => p.enriched).map((p) => p.id)
       for (const id of fetched) fetchedIds.add(id)
@@ -146,7 +227,7 @@ export async function runReview(params: {
         personId: id,
         url,
       })
-      if (!("error" in result)) pageIds.add(id)
+      if (!("error" in result)) agentPageIds.add(id)
       return result
     },
     rescore: async (ids) => {
@@ -167,11 +248,11 @@ export async function runReview(params: {
     },
   }
 
-  const result = kept.length
+  const result = candidates.length
     ? await reviewCandidates({
         query: params.query,
         brief,
-        candidates: kept,
+        candidates,
         hooks,
         chat: openRouterChat,
         budgetMicro,
@@ -180,7 +261,14 @@ export async function runReview(params: {
     : {
         judgements: new Map<
           string,
-          { score: number; confidence: "high" | "low"; reason: string }
+          {
+            score: number
+            confidence: "high" | "low"
+            reason: string
+            business: string | null
+            sells: string | null
+            product: string | null
+          }
         >(),
         reviewed: 0,
         enriched: 0,
@@ -197,29 +285,30 @@ export async function runReview(params: {
     error: result.error,
   }
 
-  // If the model never answered, nothing was reviewed: leave these people for a retry.
-  // Competitors already removed still stay removed.
   if (result.error && result.reviewed === 0 && !rejected.length)
     return { judged: params.judged, refreshed: [], activity }
 
-  const changed = [...new Set([...fetchedIds, ...pageIds])]
+  const changed = [...new Set([...fetchedIds, ...pageIds, ...agentPageIds])]
   const refreshed = changed.length
     ? await loadPool(params.tenantId, params.clientId, changed)
     : []
   const freshBy = new Map(refreshed.map((p) => [p.id, p]))
+  const workingBy = new Map(working.map((p) => [p.id, p]))
 
   const judged = new Map(params.judged)
   for (const row of rejected) judged.set(row.person.id, row.judged)
   const rows = [
     ...rejected,
-    ...kept.flatMap((candidate) => {
-      const j = result.judgements.get(candidate.id)
+    ...afterReject.flatMap((person) => {
+      const j = result.judgements.get(person.id)
       if (!j) return []
-      const person =
-        freshBy.get(candidate.id) ?? targets.find((t) => t.id === candidate.id)!
-      const reviewed: Judged = { ...j, source: "agent" as const }
-      judged.set(candidate.id, reviewed)
-      return [{ person, judged: reviewed }]
+      const next = freshBy.get(person.id) ?? workingBy.get(person.id) ?? person
+      const reviewed: Judged = {
+        ...gateScore(j, next.facts, brief),
+        source: "agent" as const,
+      }
+      judged.set(person.id, reviewed)
+      return [{ person: next, judged: reviewed }]
     }),
   ]
   await saveJudgements(params.tenantId, params.qHash, rows)
