@@ -12,6 +12,7 @@ import { storedCountry } from "./country-filter"
 import { hasEnrichedProfile } from "./enrich-people"
 import { profileLinks, prospectFacts } from "./profiles"
 import { assertClient } from "./service"
+import { getSocialSettings } from "./settings"
 import { SOCIAL_PLATFORMS, type ProfileLink, type ReferralPath } from "./types"
 
 /**
@@ -42,6 +43,9 @@ export async function loadPool(
   only?: string[]
 ): Promise<PoolPerson[]> {
   if (only && !only.length) return []
+  // Read this before the transaction. The pool has one connection, and settings
+  // open their own, so asking from inside the transaction waits until it times out.
+  const mutualOnly = (await getSocialSettings(tenantId)).mutualOnly
   return withTenant(tenantId, async (db) => {
     await assertClient(db, tenantId, clientId)
 
@@ -56,7 +60,8 @@ export async function loadPool(
     const reach = and(
       eq(relationshipEdges.tenantId, tenantId),
       inArray(relationshipEdges.ownerPersonId, [...employeeBy.keys()]),
-      notInArray(relationshipEdges.targetPersonId, [...employeeBy.keys()])
+      notInArray(relationshipEdges.targetPersonId, [...employeeBy.keys()]),
+      mutualOnly ? eq(relationshipEdges.relationshipType, "mutual") : undefined
     )
 
     const edges = await db

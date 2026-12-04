@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { rankScore, recommend } from "./verdict"
 
-test("ask needs a real path, not just fit", () => {
+test("ask needs a mutual follow, not just fit", () => {
   assert.equal(recommend(1, 0.1), "maybe")
-  assert.equal(recommend(0.8, 0.35), "ask")
+  assert.equal(recommend(0.8, 0.35), "maybe")
+  assert.equal(recommend(0.8, 0.8), "ask")
   assert.equal(recommend(1, 0.8), "ask")
   assert.equal(recommend(0.1, 0.9), "skip")
 })

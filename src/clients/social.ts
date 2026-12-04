@@ -31,9 +31,11 @@ import {
 /**
  * Social import. For each employee we read who they follow and who follows them.
  *
- * - X and Instagram give both lists. Two accounts that follow each other know each other, so
- *   those become "mutual" edges. With mutualOnly off we also keep one-way follows.
- * - LinkedIn only gives followers, so those are always one-way "follower" edges.
+ * - X gives both lists, and the overlap is a mutual. Instagram's cheap follower call is only
+ *   a sample, so Instagram uses the paginated lists: who they follow first, then follower
+ *   pages until those accounts show up. With mutualOnly off we also keep one-way follows.
+ * - LinkedIn's public search only lists people who follow a profile, never who that profile
+ *   follows, so a mutual cannot be checked. With mutualOnly on, LinkedIn is skipped.
  *
  * Each network is filled up to the account cap on its own. One network failing does not
  * cancel the others, and a network never keeps more than that cap.
@@ -229,16 +231,23 @@ function parseX(body: unknown): Page {
   }
 }
 
-/** Instagram: body.data.data.items, token in body.data.pagination_token. No bios. */
-function parseInstagram(body: unknown): Page {
+/**
+ * Instagram followers and following.
+ * v2: body.data.data.items, next page in body.data.pagination_token. Often one page.
+ * v3: body.data.users (or body.data.data.users), next page in next_max_id. No bios.
+ */
+export function parseInstagram(body: unknown): Page {
   const data = rec(rec(body)?.data)
-  const rows = list(rec(data?.data)?.items)
+  const nested = rec(data?.data)
+  const rows = list(
+    nested?.users ?? nested?.items ?? data?.users ?? data?.items
+  )
   const accounts = rows.flatMap((u) => {
     const handle = text(u.username)
     if (!handle) return []
     return [
       {
-        id: idOf(u.id) ?? handle.toLowerCase(),
+        id: idOf(u.pk) ?? idOf(u.id) ?? handle.toLowerCase(),
         handle: handle.toLowerCase(),
         name: text(u.full_name) ?? handle,
         title: null,
@@ -248,10 +257,14 @@ function parseInstagram(body: unknown): Page {
       },
     ]
   })
-  const total = Number(rec(data?.data)?.total)
+  const total = Number(nested?.total ?? data?.total)
   return {
     accounts,
-    next: text(data?.pagination_token),
+    next:
+      text(nested?.next_max_id) ??
+      text(data?.next_max_id) ??
+      text(data?.pagination_token) ??
+      text(nested?.pagination_token),
     total: Number.isFinite(total) ? total : null,
   }
 }
@@ -468,37 +481,124 @@ function listSource(
   }
 }
 
+/** Instagram v3 returns up to 100 accounts a page and a real next cursor. */
+const INSTAGRAM_PAGE = 100
+
 function directionSource(
   run: Run,
-  platform: "x" | "instagram",
   handle: string,
   which: "followers" | "following"
 ): ListSource {
-  return platform === "x"
-    ? listSource(
-        run,
-        `tikhub.x.twitter-web-fetch-user-${which === "followers" ? "followers" : "followings"}`,
-        (cursor) => ({ screen_name: handle, cursor: cursor ?? undefined }),
-        parseX
-      )
-    : listSource(
-        run,
-        `tikhub.x.instagram-v2-fetch-user-${which}`,
-        (cursor) => ({
-          username: handle,
-          pagination_token: cursor ?? undefined,
-        }),
-        parseInstagram
-      )
+  return listSource(
+    run,
+    `tikhub.x.twitter-web-fetch-user-${which === "followers" ? "followers" : "followings"}`,
+    (cursor) => ({ screen_name: handle, cursor: cursor ?? undefined }),
+    parseX
+  )
+}
+
+function instagramSource(
+  run: Run,
+  handle: string,
+  which: "followers" | "following"
+): ListSource {
+  return listSource(
+    run,
+    `tikhub.x.instagram-v3-get-user-${which}`,
+    (cursor) => ({
+      username: handle,
+      count: INSTAGRAM_PAGE,
+      max_id: cursor ?? undefined,
+    }),
+    parseInstagram
+  )
 }
 
 const strengthOf = (type: "mutual" | "follower" | "following") =>
   type === "mutual" ? MUTUAL_STRENGTH : ONE_WAY_STRENGTH
 
 /**
- * Followers and following from X or Instagram. Pages keep coming until this
- * network has its own cap of accounts, or a list ends. One side failing keeps
- * whatever the other side already provided.
+ * Instagram: read who they follow, then page through followers until those
+ * accounts appear. Checking each account on its own has no API and would reread
+ * a whole list per person. A one-page follower sample is not treated as mutuals.
+ */
+async function readInstagram(
+  run: Run,
+  handle: string,
+  mutualOnly: boolean
+): Promise<{ links: Link[]; error: string | null; sampled: boolean }> {
+  const following = await readList(
+    run,
+    instagramSource(run, handle, "following"),
+    run.maxPerList
+  )
+  if (!following.accounts.length && following.error)
+    return { links: [], error: following.error, sampled: false }
+
+  const followers: Account[] = []
+  const wanted = new Set(following.accounts.map((account) => account.id))
+  let cursor: string | null = null
+  let failure: string | null = following.error
+  let sampled = false
+
+  for (let pages = 0; pages < MAX_PAGES; pages++) {
+    const seen = new Set(followers.map((account) => account.id))
+    const mutuals = selectAccounts(
+      followers,
+      following.accounts,
+      true,
+      run.maxPerList
+    )
+    const covered = wanted.size > 0 && [...wanted].every((id) => seen.has(id))
+    if (mutualOnly && (mutuals.length >= run.maxPerList || covered)) break
+    if (!mutualOnly && followers.length >= run.maxPerList) break
+    if (overPlatformBudget(run)) {
+      failure = failure ?? BUDGET_NOTE
+      break
+    }
+    const got = await fetchPage(
+      run,
+      instagramSource(run, handle, "followers"),
+      cursor
+    )
+    if (!got.page) {
+      failure = got.error
+      break
+    }
+    if (
+      followerSample({
+        have: followers.length,
+        page: got.page.accounts.length,
+        next: got.page.next,
+        total: got.page.total ?? null,
+      })
+    )
+      sampled = true
+    followers.push(...got.page.accounts)
+    if (!got.page.next) break
+    cursor = got.page.next
+  }
+
+  if (mutualOnly && sampled) return { links: [], error: null, sampled: true }
+  const picked = selectAccounts(
+    followers,
+    following.accounts,
+    mutualOnly,
+    run.maxPerList
+  )
+  const links = picked.map((link) => ({
+    ...link,
+    strength: strengthOf(link.type),
+  }))
+  if (!links.length && failure)
+    return { links: [], error: failure, sampled: false }
+  return { links, error: null, sampled }
+}
+
+/**
+ * Followers and following from X. Pages keep coming until this network has its
+ * own cap of accounts, or a list ends. One side failing keeps whatever the
+ * other side already provided.
  */
 async function readTwoWay(
   run: Run,
@@ -513,7 +613,8 @@ async function readTwoWay(
   let followerOpen = true
   let followingOpen = true
   let failure: string | null = null
-  // A one-page follower sample cannot show who follows each other. Keep who they follow.
+  if (platform === "instagram") return readInstagram(run, handle, mutualOnly)
+
   let followersAreSample = false
   const mutualsOnly = () => mutualOnly && !followersAreSample
 
@@ -548,7 +649,7 @@ async function readTwoWay(
     if (followerOpen) {
       const got = await fetchPage(
         run,
-        directionSource(run, platform, handle, "followers"),
+        directionSource(run, handle, "followers"),
         followerCursor
       )
       if (!got.page) {
@@ -572,7 +673,7 @@ async function readTwoWay(
     if (followingOpen && !overPlatformBudget(run)) {
       const got = await fetchPage(
         run,
-        directionSource(run, platform, handle, "following"),
+        directionSource(run, handle, "following"),
         followingCursor
       )
       if (!got.page) {
@@ -586,20 +687,12 @@ async function readTwoWay(
     }
   }
 
-  // Mutual-only with no overlap (or a followers list that never arrived) used to
-  // save nothing, so Instagram looked empty even after a full following import.
-  // Fall back to who they follow so the network still appears.
-  let picked = selectAccounts(
+  const picked = selectAccounts(
     followers,
     following,
     mutualsOnly(),
     run.maxPerList
   )
-  if (mutualOnly && picked.length === 0 && following.length > 0) {
-    picked = selectAccounts(followers, following, false, run.maxPerList).filter(
-      (link) => link.type === "mutual" || link.type === "following"
-    )
-  }
   const links = picked.map((link) => ({
     ...link,
     strength: strengthOf(link.type),
@@ -856,6 +949,17 @@ export async function importEmployeeNetwork(params: {
       continue
     }
 
+    if (platform === "linkedin" && settings.mutualOnly) {
+      platforms.push({
+        platform,
+        status: "skipped",
+        saved: 0,
+        message:
+          "LinkedIn only lists people who follow them, not who they follow, so a mutual cannot be checked.",
+      })
+      continue
+    }
+
     run.budgetStart = run.costMicro
     const read =
       platform === "linkedin"
@@ -887,10 +991,11 @@ export async function importEmployeeNetwork(params: {
       platform,
       status: "imported",
       saved,
-      message:
-        platform === "linkedin"
+      message: read.sampled
+        ? "Follower list was only a sample, so mutuals could not be checked."
+        : platform === "linkedin"
           ? `${saved} followers.`
-          : settings.mutualOnly && !read.sampled
+          : settings.mutualOnly
             ? `${saved} mutual follows.`
             : `${saved} accounts.`,
     })

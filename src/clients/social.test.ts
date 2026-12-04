@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { followerSample, selectAccounts, shouldReadMore } from "./social"
+import {
+  followerSample,
+  parseInstagram,
+  selectAccounts,
+  shouldReadMore,
+} from "./social"
 
 const person = (id: string) => ({ id })
 
@@ -22,18 +27,24 @@ test("each network keeps its own cap, and mutuals are what count when asked", ()
   assert.equal(selectAccounts(followers, following, false, 2).length, 2)
 })
 
-test("mutual-only with no overlap can fall back to following via a second pass", () => {
-  const followers = ["a", "b"].map(person)
-  const following = ["c", "d", "e"].map(person)
-  const mutuals = selectAccounts(followers, following, true, 200)
-  assert.equal(mutuals.length, 0)
-  const fallback = selectAccounts(followers, following, false, 200).filter(
-    (link) => link.type === "mutual" || link.type === "following"
-  )
+test("instagram v3 pages use the user id and the next cursor", () => {
+  const page = parseInstagram({
+    data: {
+      users: [
+        { pk: "99", username: "Ada", full_name: "Ada Lovelace" },
+        { pk: "100", username: "no-name" },
+      ],
+      next_max_id: "cursor-2",
+    },
+  })
   assert.deepEqual(
-    fallback.map((link) => link.account.id),
-    ["c", "d", "e"]
+    page.accounts.map((account) => [account.id, account.handle, account.name]),
+    [
+      ["99", "ada", "Ada Lovelace"],
+      ["100", "no-name", "no-name"],
+    ]
   )
+  assert.equal(page.next, "cursor-2")
 })
 
 test("one page of followers against a huge total is a sample, so following is kept", () => {

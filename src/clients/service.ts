@@ -11,7 +11,7 @@ import { recordCall, tregCall, tregConfigured } from "../enrichment/index"
 import { queryHash } from "../intelligence/context"
 import { companyKey } from "./names"
 import { text } from "./parse"
-import { getScoredOffer } from "./settings"
+import { getScoredOffer, getSocialSettings } from "./settings"
 import {
   SOCIAL_PLATFORMS,
   type SocialPlatform,
@@ -92,6 +92,7 @@ export async function listClients(
   onlyClientId?: string
 ): Promise<ClientSummary[]> {
   const defaultHash = queryHash(await getScoredOffer(tenantId))
+  const mutualOnly = (await getSocialSettings(tenantId)).mutualOnly
   return withTenant(tenantId, async (db) => {
     const clients = await db
       .select()
@@ -129,6 +130,7 @@ export async function listClients(
       LEFT JOIN fit_scores f
         ON f.person_id = e.target_person_id AND f.query_hash = ${defaultHash}
       WHERE e.tenant_id = ${tenantId}::uuid AND o.company_id IN ${inList(clientIds)}
+        AND (${mutualOnly} = false OR e.relationship_type = 'mutual')
       GROUP BY o.company_id`)
 
     const employeeCount = new Map(
@@ -157,6 +159,7 @@ export async function getClientDetail(
 ): Promise<ClientDetail | null> {
   const [client] = await listClients(tenantId, clientId)
   if (!client) return null
+  const mutualOnly = (await getSocialSettings(tenantId)).mutualOnly
 
   return withTenant(tenantId, async (db) => {
     const rows = await db
@@ -210,7 +213,10 @@ export async function getClientDetail(
           .where(
             and(
               eq(relationshipEdges.tenantId, tenantId),
-              inArray(relationshipEdges.ownerPersonId, ids)
+              inArray(relationshipEdges.ownerPersonId, ids),
+              mutualOnly
+                ? eq(relationshipEdges.relationshipType, "mutual")
+                : undefined
             )
           )
           .groupBy(relationshipEdges.ownerPersonId)

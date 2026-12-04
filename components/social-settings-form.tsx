@@ -94,6 +94,11 @@ export function SocialSettingsForm({ initial }: { initial: SocialSettings }) {
             <Checkbox checked={mutualOnly} onCheckedChange={setMutualOnly} />
             Mutual follows only
           </Label>
+          <p className="text-[13px] text-muted-foreground">
+            Instagram and X keep people they follow who follow them back.
+            LinkedIn has no public following list, so those followers are left
+            out.
+          </p>
           {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
           <div>
             <Button type="submit" disabled={saving}>
