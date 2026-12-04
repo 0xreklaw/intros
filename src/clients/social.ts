@@ -507,7 +507,7 @@ function instagramSource(
     `tikhub.x.instagram-v3-get-user-${which}`,
     (cursor) => ({
       username: handle,
-      count: INSTAGRAM_PAGE,
+      count: String(INSTAGRAM_PAGE),
       max_id: cursor ?? undefined,
     }),
     parseInstagram
